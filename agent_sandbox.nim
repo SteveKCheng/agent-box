@@ -1,7 +1,7 @@
-## agent-sandbox: a quick-and-dirty prototype of a narrow `bwrap` replacement,
-## reproducing what `ai-journal/bwrap/agent-sandbox` asks of `bwrap`.
+## Replacement for `bwrap`, scoped to sandboxing AI agents.
 ##
-## Not covered: --tunnel-net (pasta), --filter-file, port forwarding (wrap
+## Functionalities from the old shell-script wrapper that are not covered:
+## --tunnel-net (pasta), --filter-file, port forwarding (wrap
 ## this program in specchio instead), --openssh, seccomp.
 ##
 ## Process structure, by default:
