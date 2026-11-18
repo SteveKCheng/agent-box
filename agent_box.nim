@@ -6,31 +6,31 @@
 ##
 ## Process structure, by default:
 ##
-##   agent-sandbox (monitor, outside the sandbox: forwards signals, exits
+##   agent-box (monitor, outside the sandbox: forwards signals, exits
 ##   │         with the command's status)
-##   └─ agent-sandbox (init: PID 1 of the sandbox's PID namespace)
+##   └─ agent-box (init: PID 1 of the sandbox's PID namespace)
 ##      └─ command
 ##
 ## The monitor can't be avoided with a PID namespace: a process can never
 ## enter a new PID namespace itself, only its children can, so the process
 ## that the caller started stays outside.
 ##
-## So the monitor exists only when agent-sandbox creates the PID namespace.
-## Otherwise agent-sandbox sets up the other namespaces in its own process and
+## So the monitor exists only when agent-box creates the PID namespace.
+## Otherwise agent-box sets up the other namespaces in its own process and
 ## `exec`s, keeping its PID:
 ##
-##  - When agent-sandbox is already PID 1, e.g. in a systemd service with
+##  - When agent-box is already PID 1, e.g. in a systemd service with
 ##    PrivatePIDs=yes, it doesn't create another PID namespace, and
 ##    becomes the init itself:
 ##
-##      agent-sandbox (init: PID 1 of systemd's PID namespace)
+##      agent-box (init: PID 1 of systemd's PID namespace)
 ##      └─ command
 ##
 ##    systemd has mounted a /proc showing only that namespace, which
-##    agent-sandbox bind-mounts into the sandbox, and tears down the whole
+##    agent-box bind-mounts into the sandbox, and tears down the whole
 ##    namespace when the init exits, as the kernel does.
 ##
-##  - With --no-pid-ns, agent-sandbox `exec`s the command directly. Processes
+##  - With --no-pid-ns, agent-box `exec`s the command directly. Processes
 ##    it leaves behind aren't killed when it exits, and the sandbox sees
 ##    the host's /proc: it can list your other processes and their command
 ##    lines (but not their environment).
@@ -42,7 +42,7 @@
 ##
 ##  1. ns1, created by `clone()` together with the mount, PID, IPC, UTS,
 ##     cgroup and network namespaces. We are root in it (UID 0 maps to the
-##     user running agent-sandbox), so we can configure everything those
+##     user running agent-box), so we can configure everything those
 ##     namespaces own: mounts, host name, the loopback interface.
 ##  2. ns2, created by `unshare()` at the end, together with a new mount
 ##     namespace. It maps the target UID (yours, or 0 with --root) to root
@@ -54,7 +54,7 @@
 ##     firewall rules or interfaces.
 ##
 ## This replaces the `unshare -Urn` / pasta outer namespace, which
-## agent-sandbox needs because `bwrap` can't configure the network namespace
+## agent-box needs because `bwrap` can't configure the network namespace
 ## for a non-root sandbox user.
 
 import std/[algorithm, monotimes, os, posix, strutils, times]
@@ -145,7 +145,7 @@ proc check[T: SomeInteger](r: T, what: string): T {.discardable.} =
   r
 
 proc die(msg: string) {.noreturn.} =
-  stderr.writeLine("agent-sandbox: " & msg)
+  stderr.writeLine("agent-box: " & msg)
   quit(1)
 
 # ------------------------------------------------------------- Sandbox plan
@@ -196,7 +196,7 @@ type
     shareNet: bool
     pidNs: bool                   # create a PID namespace (and a monitor)
     targetUid, targetGid: Uid     # inside the sandbox
-    outerUid, outerGid: Uid       # outside, where agent-sandbox runs
+    outerUid, outerGid: Uid       # outside, where agent-box runs
     useInit: bool                 # run our init as PID 1 (see runInit)
     stopTimeout: float            # init: seconds to wait for leftover processes
     pidEnv: seq[string]           # variables to set to the command's PID
@@ -267,13 +267,13 @@ proc parseBindSpec(s: string): (string, string) =
 # ------------------------------------------------------------- Command line
 
 const usage = """
-Usage: agent-sandbox [OPTIONS] [--] [program args...]
+Usage: agent-box [OPTIONS] [--] [program args...]
 
   -E, --env-file PATH        File with settings for env. variables, one per
                              line, in the same forms as --env
   -r, --root                 Become root (UID=0) inside the sandbox
       --env NAME[=VALUE]     Set another env. variable; just NAME passes
-                             through agent-sandbox's own value, if it has one
+                             through agent-box's own value, if it has one
       --pid-env NAME         Set env. variable NAME to the program's PID, as
                              seen in the sandbox, e.g. LISTEN_PID or
                              SYSTEMD_EXEC_PID for systemd's socket activation
@@ -289,14 +289,14 @@ Usage: agent-sandbox [OPTIONS] [--] [program args...]
       --stop-timeout SECONDS When the program exits, how long to wait for
                              other processes in the sandbox to exit after
                              SIGTERM, before they're killed (default: 5)
-      --no-pid-ns            No PID namespace: agent-sandbox sets up the sandbox in
+      --no-pid-ns            No PID namespace: agent-box sets up the sandbox in
                              its own process and becomes the program, without
                              a monitor or init process. Other processes
                              remain visible in /proc, but can't be signalled.
   -d, --dry-run              Show the sandbox plan instead of running it
       --help                 Show this help
 
-When agent-sandbox is PID 1 already (e.g. systemd's PrivatePIDs=yes), it uses
+When agent-box is PID 1 already (e.g. systemd's PrivatePIDs=yes), it uses
 that PID namespace instead of creating one: no monitor, and it becomes
 the init itself.
 """
@@ -362,7 +362,7 @@ proc parseCommandLine(args: seq[string]): Options =
 
 # ------------------------------------------------------------- Building the plan
 #
-# This part follows agent-sandbox closely, in the same order.
+# This part follows agent-box closely, in the same order.
 
 proc realId(id: uint32, mapFile: string): uint32 =
   ## The user (or group) we really are. When we are root of a user namespace
@@ -615,7 +615,7 @@ proc setUpSandbox(c: var Config) =
   # outside it, or connect to their abstract Unix sockets. (ptrace outside
   # is already denied to any Landlock domain.) This is what makes running
   # without a PID namespace acceptable; with one, it's a second line of
-  # defence, e.g. for agent-sandbox and specchio outside.
+  # defence, e.g. for agent-box and specchio outside.
   var ruleset = LandlockRulesetAttr(
     scoped: LANDLOCK_SCOPE_SIGNAL or LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET)
   let rulesetFd = check(syscall(SYS_landlock_create_ruleset, addr ruleset,
@@ -815,7 +815,7 @@ proc main() =
       check(sigprocmask(SIG_SETMASK, origMask, unused), "sigprocmask")
       execCommand(c)
     except CatchableError as e:
-      stderr.writeLine("agent-sandbox: " & e.msg)
+      stderr.writeLine("agent-box: " & e.msg)
     exitnow(127)
 
   # Parent: the monitor. It keeps the pipe's write end open: the child

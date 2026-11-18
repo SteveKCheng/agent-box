@@ -6,7 +6,7 @@ Run: python3 -I test-tty.py"""
 import os, pty, select, sys, time
 
 here = os.path.dirname(os.path.abspath(__file__))
-box = f"{here}/../agent-sandbox --workspace {here}/workspace"
+box = f"{here}/../agent-box --workspace {here}/workspace"
 
 script = [
     # Ctrl-C reaches the command, which dies of it, as without a sandbox

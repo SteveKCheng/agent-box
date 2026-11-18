@@ -1,4 +1,4 @@
-# agent-sandbox
+# agent-box
 
 A small script/program, written in [Nim](https://nim-lang.org/), that creates sandboxes for AI agents, 
 e.g. for them to write code and run build/debug tools.
