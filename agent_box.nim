@@ -187,11 +187,14 @@ proc `$`(op: Op): string =
   of opDevpts: "devpts " & op.dest
   of opMqueue: "mqueue " & op.dest
 
-type
-  Config = object
+## Internal configuration of agent-box.
+## 
+## Some members are duplicated from [Config], and get their values copied.
+## The internal configuration is semantically separate from the front-end options.
+type Config = object
     ops: seq[Op]
     env: seq[(string, string)]
-    command: seq[string]
+    command: seq[string]          # arguments vector to program to exec
     hostName: string
     shareNet: bool
     pidNs: bool                   # create a PID namespace (and a monitor)
@@ -301,6 +304,7 @@ that PID namespace instead of creating one: no monitor, and it becomes
 the init itself.
 """
 
+## Command-line options as parsed by `parseCommandLine`.
 type Options = object
   envFile, etcDir, hostName, workspace: string
   root, shareNet, dryRun, noInit, noPidNs: bool
@@ -310,19 +314,28 @@ type Options = object
   command: seq[string]
 
 proc parseCommandLine(args: seq[string]): Options =
+  ## Parse command-line arguments into a new instance `Options`.
   result.workspace = "/var/sandboxes/default-workspace"
   result.stopTimeout = 5
+
   var i = 0
   while i < args.len:
     var arg = args[i]
     inc i
+
+    # Explicit separator between agent_box's options and the command
     if arg == "--":
       result.command = args[i .. ^1]
       return
+
+    # First non-option starts the command; 
+    # subsequent arguments, even if they start with '-', are not considered as 
+    # options to agent_box but to the target command
     if not arg.startsWith('-') or arg == "-":
-      result.command = args[i - 1 .. ^1]   # first non-option starts the command
+      result.command = args[i - 1 .. ^1]
       return
-    # "--name=value" form
+
+    # Separate name and value in "--name=value" form of option
     var inlineValue = ""
     var hasInline = false
     if arg.startsWith("--") and '=' in arg:
@@ -330,11 +343,13 @@ proc parseCommandLine(args: seq[string]): Options =
       inlineValue = arg[eq + 1 .. ^1]
       hasInline = true
       arg = arg[0 ..< eq]
+
     proc value(): string =
       if hasInline: return inlineValue
       if i >= args.len: die("option " & arg & " requires an argument")
       inc i
       args[i - 1]
+
     case arg
     of "-E", "--env-file": result.envFile = value()
     of "-r", "--root": result.root = true
@@ -362,7 +377,7 @@ proc parseCommandLine(args: seq[string]): Options =
 
 # ------------------------------------------------------------- Building the plan
 #
-# This part follows agent-box closely, in the same order.
+# This part follows the old shell script closely, in the same order.
 
 proc realId(id: uint32, mapFile: string): uint32 =
   ## The user (or group) we really are. When we are root of a user namespace
@@ -380,6 +395,7 @@ proc buildConfig(o: Options): Config =
   c.outerUid = geteuid()
   c.outerGid = getegid()
   c.shareNet = o.shareNet
+
   # Already PID 1 of a PID namespace, e.g. from systemd's PrivatePIDs=yes?
   # Then that namespace will do, and we can't mount a new /proc in it
   # anyway (it isn't owned by our user namespace)
