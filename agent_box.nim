@@ -518,8 +518,11 @@ proc setUpSandbox(c: var Config) =
 
   if c.hostName != "":
     check(sethostname(c.hostName.cstring, csize_t(c.hostName.len)), "sethostname")
+
+  # Bring up brand-new (unshared) network if requested
   if not c.shareNet:
     bringUpLoopback()
+    writeProcFile("/proc/sys/net/ipv4/ip_unprivileged_port_start", "0")
     writeProcFile("/proc/sys/net/ipv4/ping_group_range", "0 0")
 
   # Don't propagate our mounts back to the host
