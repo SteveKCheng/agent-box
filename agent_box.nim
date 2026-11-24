@@ -208,8 +208,10 @@ Usage: agent-box [OPTIONS] [--] [program args...]
   -w, --work-manifest PATH   File listing paths to mount read/write
       --ro-bind SRC[=DEST]   Bind-mount a path read-only
       --rw-bind SRC[=DEST]   Bind-mount a path read/write
-  -h, --host-name NAME       Host name in the sandbox
-  -N, --share-net            Share the network with the host
+  -h, --host-name NAME       Set the host name in the sandbox.
+  -N, --share-net            Share the network with the host, or outer sandbox.
+  -H, --generate-etc-hosts   Generate the file /etc/hosts with the configured
+                             host name of the sandbox.
       --workspace DIR        Directory mounted as the home directory
                              (default: /var/sandboxes/default-workspace)
       --no-init              Run the program itself as PID 1
@@ -231,7 +233,7 @@ the init itself.
 ## Command-line options as parsed by `parseCommandLine`.
 type Options = object
   envFile, etcDir, hostName, workspace: string
-  root, shareNet, dryRun, noInit, noPidNs: bool
+  root, shareNet, generateEtcHosts, dryRun, noInit, noPidNs: bool
   workManifests, envSettings, pidEnv: seq[string]
   stopTimeout: float
   roBinds, rwBinds: seq[(string, string)]
@@ -287,6 +289,7 @@ proc parseCommandLine(args: seq[string]): Options =
     of "--ro-bind": result.roBinds.add parseBindSpec(value())
     of "--rw-bind": result.rwBinds.add parseBindSpec(value())
     of "-h", "--host-name": result.hostName = value()
+    of "-H", "--generate-etc-hosts": result.generateEtcHosts = true
     of "-N", "--share-net": result.shareNet = true
     of "--workspace": result.workspace = value()
     of "--stop-timeout":
@@ -339,11 +342,18 @@ proc buildConfig(o: Options): Config =
     die("home directory of " & $pw.pw_name & " is /: refusing to mount over the root")
   let loginShell = $pw.pw_shell
 
-  if o.shareNet:
-    if o.hostName != "":
-      die("cannot override host name of sandbox when sharing existing network")
+  # Default host name if not set by the user
+  # etcHostName is used for creating /etc/hosts below
+  # c.hostName is used for setting the name in a new UTS namespace later;
+  #   if c.hostName is empty then the UTS namespace will not be unshared
+  var etcHostName: string
+  if o.hostName == "":
+    let origHostName = readFile("/proc/sys/kernel/hostname").strip()
+    etcHostName = if o.shareNet: origHostName else: origHostName & "-agent-box"
+    c.hostName = if o.shareNet: "" else: etcHostName
   else:
-    c.hostName = if o.hostName != "": o.hostName else: readFile("/proc/sys/kernel/hostname").strip & "-sandbox"
+    etcHostName = o.hostName
+    c.hostName = etcHostName
 
   if c.pidNs:
     c.ops.add Op(kind: opProc, dest: "/proc")
@@ -417,15 +427,13 @@ proc buildConfig(o: Options): Config =
   c.file("/etc/machine-id",
          readFile("/proc/sys/kernel/random/uuid").strip.replace("-", "") & "\n")
 
-  if o.shareNet:
-    c.roBind("/etc/hosts")
-    c.roBind("/etc/resolv.conf")
-  else:
-    c.file("/etc/hosts", "127.0.0.1   localhost " & c.hostName & "\n" &
-                         "::1         localhost " & c.hostName & "\n")
+  if o.generateEtcHosts:
+    c.file("/etc/hosts", "127.0.0.1   localhost " & etcHostName & "\n" &
+                         "::1         localhost " & etcHostName & "\n")
 
   c.command = o.command
   if c.command.len == 0: c.command = @[loginShell, "-l"]
+
   c.useInit = not o.noInit and (c.pidNs or isPid1)
   c.stopTimeout = o.stopTimeout
   c.pidEnv = o.pidEnv
@@ -718,7 +726,8 @@ proc main() =
     return
 
   var flags = CLONE_NEWUSER or CLONE_NEWNS or CLONE_NEWIPC or CLONE_NEWCGROUP
-  if not c.shareNet: flags = flags or CLONE_NEWUTS or CLONE_NEWNET
+  if not c.shareNet: flags = flags or CLONE_NEWNET
+  if c.hostName != "": flags = flags or CLONE_NEWUTS
 
   # Signals that arrive now wait until we're ready to forward them
   var origMask: Sigset
