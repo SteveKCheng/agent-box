@@ -58,7 +58,7 @@
 ## for a non-root sandbox user.
 
 import std/[algorithm, monotimes, os, posix, strutils, times]
-include syscalls
+import ./linux_calls as linux
 
 proc cExit(code: cint) {.importc: "exit", header: "<stdlib.h>", noreturn.}
   ## Nim's quit() saturates exit codes to 0..127 on POSIX (130 becomes 127)
@@ -464,9 +464,9 @@ proc bringUpLoopback() =
   defer: discard posix.close(SocketHandle(s))
   var ifr: IfReq
   ifr.name[0] = 'l'; ifr.name[1] = 'o'
-  check(ioctl(s, SIOCGIFFLAGS, addr ifr), "SIOCGIFFLAGS lo")
+  check(linux.ioctl(s, SIOCGIFFLAGS, addr ifr), "SIOCGIFFLAGS lo")
   ifr.flags = ifr.flags or IFF_UP
-  check(ioctl(s, SIOCSIFFLAGS, addr ifr), "SIOCSIFFLAGS lo")
+  check(linux.ioctl(s, SIOCSIFFLAGS, addr ifr), "SIOCSIFFLAGS lo")
 
 proc openBindSource(op: var Op) =
   ## Clone the source tree into a detached mount, while the host's file
