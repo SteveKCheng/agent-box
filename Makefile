@@ -1,4 +1,4 @@
-agent-box: src/main.nim src/linux_calls.nim
+agent-box: src/main.nim src/linux_calls.nim src/failure.nim src/process.nim
 	nim compile -d:release --opt:size -d:strip --mm:arc --hints:off --nimcache:./nim-cache -o:"$@" "$<"
 .PHONY: clean
 clean:
