@@ -122,8 +122,8 @@ type Config = object
     hostName: string
     shareNet: bool
     pidNs: bool                   # create a PID namespace (and a monitor)
-    targetUid, targetGid: Uid     # inside the sandbox
-    outerUid, outerGid: Uid       # outside, where agent-box runs
+    targetUid, targetGid: Uid     # UID, GID inside the sandbox
+    outerUid, outerGid: Uid       # UID, GID from outside, where agent-box runs
     useInit: bool                 # run our init as PID 1 (see runInit)
     stopTimeout: float            # init: seconds to wait for leftover processes
     pidEnv: seq[string]           # variables to set to the command's PID
@@ -263,16 +263,20 @@ proc parseCommandLine(args: seq[string]): Options =
 
     # Separate name and value in "--name=value" form of option
     var inlineValue = ""
-    var hasInline = false
+    var hasInlineValue = false
+    var hasConsumedValue = false
     if arg.startsWith("--") and '=' in arg:
       let eq = arg.find('=')
       inlineValue = arg[eq + 1 .. ^1]
-      hasInline = true
+      hasInlineValue = true
       arg = arg[0 ..< eq]
 
+    # Read the value associated to an option, if it takes one.  
+    # May only be called at most once.
     proc value(): string =
-      if hasInline: return inlineValue
-      if i >= args.len: die("option " & arg & " requires an argument")
+      hasConsumedValue = true
+      if hasInlineValue: return inlineValue
+      if i >= args.len: die("option " & arg & " requires a value, which is missing")
       inc i
       args[i - 1]
 
@@ -301,6 +305,9 @@ proc parseCommandLine(args: seq[string]): Options =
     of "-d", "--dry-run": result.dryRun = true
     of "--help": stdout.write(usage); quit(0)
     else: die("unknown option: " & arg & " (see --help)")
+
+    if hasInlineValue and not hasConsumedValue:
+      die("option " & arg & " does not accept a value but one has been specified")
 
 # ------------------------------------------------------------- Building the plan
 #
