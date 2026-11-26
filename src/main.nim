@@ -57,7 +57,7 @@
 ## agent-box needs because `bwrap` can't configure the network namespace
 ## for a non-root sandbox user.
 
-import std/[os, posix, strutils]
+import std/[os, posix, sequtils, strutils]
 import ./linux_calls as linux
 import ./process
 import ./failure
@@ -158,7 +158,7 @@ Usage: agent-box [OPTIONS] [--] [program args...]
                              seen in the sandbox, e.g. LISTEN_PID or
                              SYSTEMD_EXEC_PID for systemd's socket activation
   -e, --etc-dir PATH         Template for /etc inside the sandbox
-  -w, --work-manifest PATH   File listing paths to mount read/write
+  -m, --manifest PATH        File listing paths to mount
       --ro-bind SRC[=DEST]   Bind-mount a path read-only
       --rw-bind SRC[=DEST]   Bind-mount a path read/write
   -h, --host-name NAME       Set the host name in the sandbox.
@@ -187,7 +187,7 @@ the init itself.
 type Options = object
   envFile, etcDir, hostName, workspace: string
   root, shareNet, generateEtcHosts, dryRun, noInit, noPidNs: bool
-  workManifests, envSettings, pidEnv: seq[string]
+  manifests, envSettings, pidEnv: seq[string]
   stopTimeout: float
   roBinds, rwBinds: seq[(string, string)]
   command: seq[string]
@@ -242,7 +242,7 @@ proc parseCommandLine(args: seq[string]): Options =
       if not isValidEnvName(name): die("invalid environment variable name: " & name)
       result.pidEnv.add name
     of "-e", "--etc-dir": result.etcDir = value()
-    of "-w", "--work-manifest": result.workManifests.add value()
+    of "-m", "--manifest": result.manifests.add value()
     of "--ro-bind": result.roBinds.add parseBindSpec(value())
     of "--rw-bind": result.rwBinds.add parseBindSpec(value())
     of "-h", "--host-name": result.hostName = value()
@@ -340,20 +340,9 @@ proc buildConfig(o: Options): Config =
   for p in ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/opt"]:
     c.bindOrSymlink(p, p)
 
-  for p in [realHome / ".gitconfig", realHome / ".vimrc", realHome / ".ssh/known_hosts",
-            "/etc/networks", "/etc/protocols", "/etc/services", "/etc/rpc",
-            "/etc/ssl", "/etc/pki", "/etc/ca-certificates", "/etc/crypto-policies",
-            "/etc/ld.so.conf", "/etc/ld.so.conf.d", "/etc/ld.so.cache",
-            "/etc/alternatives", "/etc/fonts", "/etc/localtime", "/etc/man_db.conf",
-            "/etc/os-release"]:
-    c.roBind(p)
-
-  # Work directories, mounted read/write. Relative paths are relative
-  # to the manifest file's directory.
-  for manifest in o.workManifests:
-    let baseDir = manifest.absolutePath.parentDir
-    for line in configLines(manifest):
-      c.rwBind(if line.isAbsolute: line else: baseDir / line)
+  for manifestPath in o.manifests:
+    let items = parseManifestEntries(manifestPath)
+    c.ops.insert(items, pos = c.ops.len)
 
   if o.etcDir != "":
     for kind, path in walkDir(o.etcDir):
