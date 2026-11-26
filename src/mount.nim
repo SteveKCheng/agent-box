@@ -9,12 +9,8 @@ import ./linux
 
 type
   BindSource = object
-    ## FD opened to the source path, unless the source is a symlink and Op.noFollowSymlink is true.
+    ## FD opened to the source path
     fd: cint = -1
-    ## Whether FD refers to a directory
-    isDir: bool
-    ## Target of the symlink, when the source is a symlink and Op.noFollowSymlink is true
-    symlinkTarget: string
 
   OpKind* = enum
     opBind, opDir, opTmpfs, opSymlink, opFile, opProc, opDevpts, opMqueue
@@ -84,39 +80,19 @@ proc createBindSource(op: Op): BindSource =
     raiseOSError(osLastError(), "open_tree " & op.src)
   defer: discard posix.close(fd)
 
+  if not op.children:
+    setMountAttr(fd, op.readOnly, op.devices, op.src)
+
   proc transferFd(): cint =
     let fdToTransfer = fd;
     fd = -1
     return fdToTransfer
-
-  var st: Stat
-  check(fstat(fd, st), "fstat " & op.src)
-  if not op.children and op.noFollowSymlink and posix.S_ISLNK(st.st_mode):
-    let symlinkTarget = readlinkat(fd, "")
-    return BindSource(fd: transferFd(), symlinkTarget: symlinkTarget)
-
-  let isDir = posix.S_ISDIR(st.st_mode)
-
-  if not op.children:
-    setMountAttr(fd, op.readOnly, op.devices, op.src)
-  elif not isDir:
-    die(fmt"the source path {op.src} must be a directory when binding its children individually")
-
-  return BindSource(fd: transferFd(), isDir: isDir)
+  return BindSource(fd: transferFd())
 
 proc openBindSource*(op: var Op) =
   let b = createBindSource(op)
   op.bindSource = new BindSource
   op.bindSource[] = b
-
-proc createMountPoint(path: string, isDir: bool) =
-  createDir(path.parentDir)
-  if isDir:
-    createDir(path)
-  elif not fileExists(path):
-    let fd = check(posix.open(path.cstring, O_WRONLY or O_CREAT or O_CLOEXEC, 0o644),
-                   "create " & path)
-    discard posix.close(fd)
 
 proc mountFs*(fstype, dest: string, flags: int, data = "") =
   createDir(dest)
@@ -124,75 +100,100 @@ proc mountFs*(fstype, dest: string, flags: int, data = "") =
               if data == "": nil else: data.cstring),
         "mount " & fstype & " on " & dest)
 
+proc bindSingleSourceToPath(srcFd: cint, srcPath: string, destPath: string) =
+  ## Bind one source to the given destination path (in the current mount namespace).
+  ## 
+  ## The source must have been opened with open_tree.  What open_tree returned
+  ## must be passed into srcFd.  The string srcPath is used only for error reporting.
+  ## (The original path is from the original mount namespace, and is not accessible
+  ## by name, when this procedure gets called.)
+
+  var st: Stat
+  check(fstat(srcFd, st), fmt"fstat {srcPath}")
+
+  # Ensure parent directories created
+  createDir(destPath.parentDir)
+
+  # This procedure only reads a symbolic link if it had not been followed earlier
+  # from createBindSource, i.e. when op.noFollowSymlinks is true.
+  if posix.S_ISLNK(st.st_mode):
+    let symlinkTarget = readlinkat(srcFd, "")
+    createSymlink(symlinkTarget, destPath)
+    return
+
+  # Create the mount point for the directory/file to mount
+  if posix.S_ISDIR(st.st_mode):
+    createDir(destPath)
+  elif not fileExists(destPath):
+    let emptyFileFd = check(posix.open(destPath.cstring, O_WRONLY or O_CREAT or O_CLOEXEC, 0o644),
+                            fmt"create {destPath}")
+    discard posix.close(emptyFileFd)
+
+  # Move what was already opened by open_tree into the desired destination
+  check(syscall(SYS_move_mount, srcFd, "".cstring, AT_FDCWD, destPath.cstring,
+                MOVE_MOUNT_F_EMPTY_PATH), "move_mount " & destPath)
+
 proc applyOp*(op: var Op) =
   case op.kind
   of opBind:
-    let bindSource = move(op.bindSource)
+    let bindSource = move(op.bindSource)     # implicitly close after this code finishes
     assert bindSource != nil                 # from openBindSource
     if bindSource.fd < 0: return             # optional, and not found
 
-    if op.noFollowSymlink and bindSource.symlinkTarget != "":
-      # Create the symlink instead of bind-mounting the source
-      createDir(op.dest.parentDir)
-      createSymlink(bindSource.symlinkTarget, op.dest)
+    # Bind-mount individual entries directly under the source directory
+    if op.children:
+      # Re-open the O_PATH fd to the source path with O_DIRECTORY,
+      # so entries can be read with readdir
+      let dirFd = check(openat(bindSource.fd, ".".cstring, O_RDONLY or O_DIRECTORY or O_CLOEXEC), 
+                        fmt"openat {op.src}")
+      defer: discard posix.close(dirFd)
+      let dir = fdopendir(dirFd)
+      if dir == nil: 
+        raiseOSError(osLastError(), fmt"could not open directory {op.src} for reading")
+      defer: discard posix.closedir(dir)
 
+      # Loop over immediate directory entries except "." and ".."
+      while true:
+        var dirEntry = readdir(dir)
+        if dirEntry == nil: break
+        var fileName = cast[cstring](addr dirEntry.d_name)
+        if fileName == "." or fileName == "..": continue
+        let srcPath = op.src / $fileName
+        let destPath = op.dest / $fileName
+
+        # Open the actual file or subdirectory to mount it
+        var fileFd = cint(syscall(SYS_open_tree, dirFd, fileName, 
+                                  OPEN_TREE_CLONE or OPEN_TREE_CLOEXEC or AT_SYMLINK_NOFOLLOW))
+        if fileFd < 0: raiseOSError(osLastError(), fmt"open_tree {srcPath}")
+        defer: discard posix.close(fileFd)
+
+        setMountAttr(fileFd, op.readOnly, op.devices, srcPath)
+        bindSingleSourceToPath(fileFd, srcPath, destPath)
+
+    # Bind the source directory/file/symlink itself
     else:
-      createMountPoint(op.dest, bindSource.isDir)
-
-      # Bind-mount individual entries directly under the source path
-      if op.children:
-        # Re-open the O_PATH fd to the source path with O_DIRECTORY,
-        # so entries can be read with readdir
-        let dirFd = check(openat(bindSource.fd, ".".cstring, O_RDONLY or O_DIRECTORY or O_CLOEXEC), 
-                          fmt"openat {op.src}")
-        defer: discard posix.close(dirFd)
-        let dir = fdopendir(dirFd)
-        if dir == nil: die(fmt"could not open directory {op.src} for reading")
-        defer: discard posix.closedir(dir)
-
-        # Loop over immediate directory entries
-        while true:
-          var dirEntry = readdir(dir)
-          if dirEntry == nil: break
-
-          var fileName = cast[cstring](addr dirEntry.d_name)
-          if fileName == "." or fileName == "..": continue
-          let srcPath = op.src / $fileName
-          let destPath = op.dest / $fileName
-
-          # Open the actual file or subdirectory to mount it
-          var fileFd = cint(syscall(SYS_open_tree, bindSource.fd, fileName, OPEN_TREE_CLONE or OPEN_TREE_CLOEXEC))
-          if fileFd < 0: raiseOSError(osLastError(), fmt"open_tree {srcPath}")
-          defer: discard posix.close(fileFd)
-          setMountAttr(fileFd, op.readOnly, op.devices, srcPath)
-
-          var st: Stat
-          check(fstat(fileFd, st), fmt"fstat {srcPath}")
-
-          createMountPoint(destPath, isDir = posix.S_ISDIR(st.st_mode))
-
-          check(syscall(SYS_move_mount, fileFd, "".cstring, AT_FDCWD, destPath.cstring,
-                        MOVE_MOUNT_F_EMPTY_PATH), "move_mount " & destPath)
-        
-      # Bind-mount the source path itself
-      else:
-        check(syscall(SYS_move_mount, bindSource.fd, "".cstring, AT_FDCWD, op.dest.cstring,
-                      MOVE_MOUNT_F_EMPTY_PATH), "move_mount " & op.dest)
+      bindSingleSourceToPath(bindSource.fd, op.src, op.dest)
 
   of opDir:
     createDir(op.dest)
+
   of opTmpfs:
     mountFs("tmpfs", op.dest, MS_NOSUID or MS_NODEV, "mode=0" & op.mode.toOct(4))
+
   of opSymlink:
     createDir(op.dest.parentDir)
     createSymlink(op.target, op.dest)
+
   of opFile:
     createDir(op.dest.parentDir)
     writeFile(op.dest, op.content)
     check(chmod(op.dest.cstring, Mode(op.fileMode)), "chmod " & op.dest)
+
   of opProc:
     mountFs("proc", op.dest, MS_NOSUID or MS_NODEV or MS_NOEXEC)
+
   of opDevpts:
     mountFs("devpts", op.dest, MS_NOSUID or MS_NOEXEC, "newinstance,ptmxmode=0666,mode=620")
+
   of opMqueue:
     mountFs("mqueue", op.dest, MS_NOSUID or MS_NODEV or MS_NOEXEC)
