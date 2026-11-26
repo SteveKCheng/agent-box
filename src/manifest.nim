@@ -144,13 +144,21 @@ proc parseManifestEntry(baseDir: string, fields: seq[string]): Op =
   let op =
     if consumeFlag(FlagName.dev):
       Op(kind: opBind, src: consumeSrc(), dest: consumeDest(), 
-         devices: true, optional: consumeFlag(FlagName.`try`))
+         devices: true, 
+         optional: consumeFlag(FlagName.`try`), 
+         noFollowSymlink: consumeFlag(FlagName.symlink))
     elif consumeFlag(FlagName.ro): 
       Op(kind: opBind, src: consumeSrc(), dest: consumeDest(),
-         readOnly: true, optional: consumeFlag(FlagName.`try`))
+         readOnly: true, 
+         devices: true, 
+         optional: consumeFlag(FlagName.`try`), 
+         noFollowSymlink: consumeFlag(FlagName.symlink))
     elif consumeFlag(FlagName.rw): 
       Op(kind: opBind, src: consumeSrc(), dest: consumeDest(),
-         readOnly: false, optional: consumeFlag(FlagName.`try`))
+         readOnly: false, 
+         devices: true, 
+         optional: consumeFlag(FlagName.`try`), 
+         noFollowSymlink: consumeFlag(FlagName.symlink))
     elif consumeFlag(FlagName.tmpfs): 
       Op(kind: opTmpfs, dest: consumeSrc())
     elif consumeFlag(FlagName.dir): 
