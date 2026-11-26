@@ -176,7 +176,6 @@ Usage: agent-box [OPTIONS] [--] [program args...]
       --pid-env NAME         Set env. variable NAME to the program's PID, as
                              seen in the sandbox, e.g. LISTEN_PID or
                              SYSTEMD_EXEC_PID for systemd's socket activation
-  -e, --etc-dir PATH         Template for /etc inside the sandbox
   -m, --manifest PATH        File listing paths to mount
       --ro-bind SRC[=DEST]   Bind-mount a path read-only
       --rw-bind SRC[=DEST]   Bind-mount a path read/write
@@ -204,7 +203,7 @@ the init itself.
 
 ## Command-line options as parsed by `parseCommandLine`.
 type Options = object
-  envFile, etcDir, hostName, workspace: string
+  envFile, hostName, workspace: string
   root, shareNet, generateEtcHosts, dryRun, noInit, noPidNs: bool
   manifests, envSettings, pidEnv: seq[string]
   stopTimeout: float
@@ -260,7 +259,6 @@ proc parseCommandLine(args: seq[string]): Options =
       let name = value()
       if not isValidEnvName(name): die("invalid environment variable name: " & name)
       result.pidEnv.add name
-    of "-e", "--etc-dir": result.etcDir = value()
     of "-m", "--manifest": result.manifests.add value()
     of "--ro-bind": result.roBinds.add parseBindSpec(value())
     of "--rw-bind": result.rwBinds.add parseBindSpec(value())
@@ -358,10 +356,6 @@ proc buildConfig(o: Options): Config =
   for manifestPath in o.manifests:
     let items = parseManifestEntries(manifestPath)
     c.ops.insert(items, pos = c.ops.len)
-
-  if o.etcDir != "":
-    for kind, path in walkDir(o.etcDir):
-      c.bindOrSymlink(path, "/etc" / path.extractFilename)
 
   for (src, dest) in o.roBinds: c.roBind(src, dest, optional = false)
   for (src, dest) in o.rwBinds: c.rwBind(src, dest, optional = false)
