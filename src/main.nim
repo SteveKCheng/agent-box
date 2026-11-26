@@ -329,7 +329,7 @@ proc buildConfig(o: Options): Config =
     # A new proc instance needs a new PID namespace: use the host's
     c.rwBind("/proc", optional = false)
   c.addBasicDev()
-  for p in ["/dev/dri", "/dev/udmabuf", "/dev/dma_heap"]: c.devBind(p)
+
   c.roBind("/sys")
   c.tmpfs("/tmp", 0o1777)
   c.tmpfs("/run")
@@ -417,64 +417,11 @@ proc bringUpLoopback() =
   ifr.flags = ifr.flags or IFF_UP
   check(linux.ioctl(s, SIOCSIFFLAGS, addr ifr), "SIOCSIFFLAGS lo")
 
-proc openBindSource(op: var Op) =
-  ## Clone the source tree into a detached mount, while the host's file
-  ## system is still visible. Read-only is applied to the whole tree at
-  ## once with mount_setattr(), unlike bwrap, which remounts each submount.
-  op.fd = cint(syscall(SYS_open_tree, AT_FDCWD, op.src.cstring,
-                       OPEN_TREE_CLONE or OPEN_TREE_CLOEXEC or AT_RECURSIVE))
-  if op.fd < 0:
-    if op.optional and errno == ENOENT: return
-    raiseOSError(osLastError(), "open_tree " & op.src)
-  var attr = MountAttr(attrSet: MOUNT_ATTR_NOSUID)
-  if op.readOnly: attr.attrSet = attr.attrSet or MOUNT_ATTR_RDONLY
-  if not op.devices: attr.attrSet = attr.attrSet or MOUNT_ATTR_NODEV
-  check(syscall(SYS_mount_setattr, op.fd, "".cstring, AT_EMPTY_PATH or AT_RECURSIVE,
-                addr attr, sizeof(attr)), "mount_setattr " & op.src)
-  var st: Stat
-  check(fstat(op.fd, st), "fstat " & op.src)
-  op.isDir = S_ISDIR(st.st_mode)
-
-proc createMountPoint(path: string, isDir: bool) =
-  createDir(path.parentDir)
-  if isDir:
-    createDir(path)
-  elif not fileExists(path):
-    let fd = check(posix.open(path.cstring, O_WRONLY or O_CREAT or O_CLOEXEC, 0o644),
-                   "create " & path)
-    discard posix.close(fd)
-
 proc mountFs(fstype, dest: string, flags: int, data = "") =
   createDir(dest)
   check(mount(fstype.cstring, dest.cstring, fstype.cstring, culong(flags),
               if data == "": nil else: data.cstring),
         "mount " & fstype & " on " & dest)
-
-proc applyOp(op: Op) =
-  case op.kind
-  of opBind:
-    if op.fd < 0: return             # optional, and not found
-    createMountPoint(op.dest, op.isDir)
-    check(syscall(SYS_move_mount, op.fd, "".cstring, AT_FDCWD, op.dest.cstring,
-                  MOVE_MOUNT_F_EMPTY_PATH), "move_mount " & op.dest)
-    discard posix.close(op.fd)       # otherwise the init would keep it open
-  of opDir:
-    createDir(op.dest)
-  of opTmpfs:
-    mountFs("tmpfs", op.dest, MS_NOSUID or MS_NODEV, "mode=0" & op.mode.toOct(4))
-  of opSymlink:
-    createDir(op.dest.parentDir)
-    createSymlink(op.target, op.dest)
-  of opFile:
-    createDir(op.dest.parentDir)
-    writeFile(op.dest, op.content)
-    check(chmod(op.dest.cstring, Mode(op.fileMode)), "chmod " & op.dest)
-  of opProc:
-    mountFs("proc", op.dest, MS_NOSUID or MS_NODEV or MS_NOEXEC)
-  of opDevpts:
-    mountFs("devpts", op.dest, MS_NOSUID or MS_NOEXEC, "newinstance,ptmxmode=0666,mode=620")
-  of opMqueue:
-    mountFs("mqueue", op.dest, MS_NOSUID or MS_NODEV or MS_NOEXEC)
 
 proc setUpSandbox(c: var Config) =
   # In ns1, become root
