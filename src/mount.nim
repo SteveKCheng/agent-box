@@ -8,17 +8,24 @@ import ./linux
 # operations, applied in order inside the new root, like bwrap's arguments.
 
 type
+  BindSource = object
+    ## FD opened to the source path, unless the source is a symlink and Op.noFollowSymlink is true.
+    fd: cint = -1
+    ## Whether FD refers to a directory
+    isDir: bool
+    ## Target of the symlink, when the source is a symlink and Op.noFollowSymlink is true
+    symlinkTarget: string
+
   OpKind* = enum
     opBind, opDir, opTmpfs, opSymlink, opFile, opProc, opDevpts, opMqueue
+
   Op* = object
     dest*: string
     case kind*: OpKind
     of opBind:
       src*: string
       readOnly*, optional*, devices*, noFollowSymlink*: bool
-      fd*: cint                   # detached mount, from open_tree()
-      isDir*: bool
-      symlinkTarget: string
+      bindSource: ref BindSource      ## from openBindSource
     of opDir, opTmpfs:
       mode*: int
     of opSymlink:
@@ -28,6 +35,14 @@ type
       fileMode*: int
     of opProc, opDevpts, opMqueue:
       discard
+
+proc `=destroy`(self: var BindSource) =
+  if self.fd >= 0:
+    discard posix.close(self.fd)
+    self.fd = -1
+
+proc `=wasMoved`(self: var BindSource) =
+  self.fd = -1
 
 proc `$*`(op: Op): string =
   case op.kind
@@ -42,7 +57,7 @@ proc `$*`(op: Op): string =
   of opDevpts: "devpts " & op.dest
   of opMqueue: "mqueue " & op.dest
 
-proc openBindSource*(op: var Op) =
+proc createBindSource(op: Op): BindSource =
   ## Clone the source tree into a detached mount, while the host's file
   ## system is still visible. Read-only is applied to the whole tree at
   ## once with mount_setattr(), unlike bwrap, which remounts each submount.
@@ -51,24 +66,38 @@ proc openBindSource*(op: var Op) =
   if op.noFollowSymlink:
     flags = flags or AT_SYMLINK_NOFOLLOW
 
-  op.fd = cint(syscall(SYS_open_tree, AT_FDCWD, op.src.cstring, flags))
-  if op.fd < 0:
-    if op.optional and errno == ENOENT: return
+  var fd = cint(syscall(SYS_open_tree, AT_FDCWD, op.src.cstring, flags))
+  if fd < 0:
+    if op.optional and errno == ENOENT: 
+      return BindSource(fd: -1)
     raiseOSError(osLastError(), "open_tree " & op.src)
+  defer: discard posix.close(fd)
+
+  proc transferFd(): cint =
+    let fdToTransfer = fd;
+    fd = -1
+    return fdToTransfer
 
   var st: Stat
-  check(fstat(op.fd, st), "fstat " & op.src)
+  check(fstat(fd, st), "fstat " & op.src)
   if op.noFollowSymlink and posix.S_ISLNK(st.st_mode):
-    op.symlinkTarget = readlinkat(op.fd, "")
-    return
+    let symlinkTarget = readlinkat(fd, "")
+    return BindSource(fd: transferFd(), symlinkTarget: symlinkTarget)
 
-  op.isDir = posix.S_ISDIR(st.st_mode)
+  let isDir = posix.S_ISDIR(st.st_mode)
 
   var attr = MountAttr(attrSet: MOUNT_ATTR_NOSUID)
   if op.readOnly: attr.attrSet = attr.attrSet or MOUNT_ATTR_RDONLY
   if not op.devices: attr.attrSet = attr.attrSet or MOUNT_ATTR_NODEV
-  check(syscall(SYS_mount_setattr, op.fd, "".cstring, AT_EMPTY_PATH or AT_RECURSIVE,
+  check(syscall(SYS_mount_setattr, fd, "".cstring, AT_EMPTY_PATH or AT_RECURSIVE,
                 addr attr, sizeof(attr)), "mount_setattr " & op.src)
+
+  return BindSource(fd: transferFd(), isDir: isDir)
+
+proc openBindSource*(op: var Op) =
+  let b = createBindSource(op)
+  op.bindSource = new BindSource
+  op.bindSource[] = b
 
 proc createMountPoint(path: string, isDir: bool) =
   createDir(path.parentDir)
@@ -85,18 +114,19 @@ proc mountFs*(fstype, dest: string, flags: int, data = "") =
               if data == "": nil else: data.cstring),
         "mount " & fstype & " on " & dest)
 
-proc applyOp*(op: Op) =
+proc applyOp*(op: var Op) =
   case op.kind
   of opBind:
-    if op.fd < 0: return             # optional, and not found
-    if op.noFollowSymlink and op.symlinkTarget != "":
+    let bindSource = move(op.bindSource)
+    assert bindSource != nil                 # from openBindSource
+    if bindSource.fd < 0: return             # optional, and not found
+    if op.noFollowSymlink and bindSource.symlinkTarget != "":
       createDir(op.dest.parentDir)
-      createSymlink(op.symlinkTarget, op.dest)
+      createSymlink(bindSource.symlinkTarget, op.dest)
     else:
-      createMountPoint(op.dest, op.isDir)
-      check(syscall(SYS_move_mount, op.fd, "".cstring, AT_FDCWD, op.dest.cstring,
+      createMountPoint(op.dest, bindSource.isDir)
+      check(syscall(SYS_move_mount, bindSource.fd, "".cstring, AT_FDCWD, op.dest.cstring,
                     MOVE_MOUNT_F_EMPTY_PATH), "move_mount " & op.dest)
-    discard posix.close(op.fd)       # otherwise the init would keep it open
   of opDir:
     createDir(op.dest)
   of opTmpfs:

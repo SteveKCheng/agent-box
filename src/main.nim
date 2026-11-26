@@ -442,7 +442,7 @@ proc setUpSandbox(c: var Config) =
   check(mount(nil, "/", nil, MS_SLAVE or MS_REC, nil), "make / a slave mount")
 
   for op in c.ops.mitems:
-    if op.kind == opBind: openBindSource(op)
+    if op.kind == opBind: op.openBindSource()
 
   # New root on a tmpfs. We put it over /tmp, which hides the host's /tmp,
   # but bind sources have already been opened above.
@@ -453,7 +453,7 @@ proc setUpSandbox(c: var Config) =
   check(syscall(SYS_pivot_root, ".".cstring, ".oldroot".cstring), "pivot_root")
   setCurrentDir("/")
 
-  for op in c.ops: applyOp(op)
+  for op in c.ops.mitems: op.applyOp()
 
   # proc can only be mounted while a fully visible proc is still there,
   # so the old root goes away only now
