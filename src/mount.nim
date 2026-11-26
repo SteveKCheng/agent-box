@@ -1,6 +1,6 @@
 import std/[os, posix, strutils]
 import ./failure
-import ./linux_calls
+import ./linux
 
 # ------------------------------------------------------------- Sandbox plan
 #

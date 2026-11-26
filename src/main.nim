@@ -58,7 +58,7 @@
 ## for a non-root sandbox user.
 
 import std/[os, posix, sequtils, strutils]
-import ./linux_calls as linux
+import ./linux
 import ./process
 import ./failure
 import ./mount

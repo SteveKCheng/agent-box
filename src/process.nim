@@ -1,6 +1,6 @@
 import std/[os, posix, algorithm, monotimes, times]
 import ./failure
-import ./linux_calls
+import ./linux
 
 proc execCommand*(argv: seq[string], env: seq[string]) =
   # Only now do we know the PID: the init's fork() has happened, if any
