@@ -103,8 +103,15 @@ proc bindOrSymlink(c: var Config, src, dest: string) =
   if symlinkExists(src): c.symlink(expandSymlink(src), dest)
   else: c.roBind(src, dest)
 
-proc addDev(c: var Config) =
-  ## A minimal /dev, as bwrap's --dev does.
+proc addBasicDev(c: var Config) =
+  ## A minimal /dev that's required to run basic programs in Linux.
+  ## Works the same as bwrap's --dev option, except that /dev/mqueue is mounted 
+  ## unconditionally.  
+  ## 
+  ## Few programs use POSIX message queues, but there is no security reason
+  ## to disable it, as long as the sandbox gets its own IPC namespace,
+  ## Unconditionally mounting (and creating the IPC namespace) avoids having to 
+  ## add extra command-line parameters to the program.
   c.tmpfs("/dev")
   for node in ["null", "zero", "full", "random", "urandom", "tty"]:
     c.devBind("/dev/" & node, optional = false)
@@ -115,6 +122,7 @@ proc addDev(c: var Config) =
     c.symlink("/proc/self/fd/" & $i, "/dev/" & name)
   if isatty(0) != 0:
     c.ops.add Op(kind: opBind, src: $ttyname(0), dest: "/dev/console", devices: true)
+  c.ops.add Op(kind: opMqueue, dest: "/dev/mqueue")
 
 # ------------------------------------------------------------- Input files
 
@@ -320,10 +328,9 @@ proc buildConfig(o: Options): Config =
   else:
     # A new proc instance needs a new PID namespace: use the host's
     c.rwBind("/proc", optional = false)
-  c.addDev()
+  c.addBasicDev()
   for p in ["/dev/dri", "/dev/udmabuf", "/dev/dma_heap"]: c.devBind(p)
   c.roBind("/sys")
-  c.ops.add Op(kind: opMqueue, dest: "/dev/mqueue")
   c.tmpfs("/tmp", 0o1777)
   c.tmpfs("/run")
   c.dir("/run/lock")
