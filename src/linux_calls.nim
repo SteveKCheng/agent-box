@@ -3,7 +3,7 @@
 # Most of these are in glibc's headers, but Nim's posix module only covers
 # POSIX. Declaring them is one line each; constants are from the Linux ABI.
 
-import std/posix
+import std/[os, posix]
 
 const
   CLONE_NEWNS* = 0x00020000
@@ -25,6 +25,7 @@ const
   MNT_DETACH* = 2
 
   AT_FDCWD* = -100
+  AT_SYMLINK_NOFOLLOW* = 0x100
   AT_EMPTY_PATH* = 0x1000
   AT_RECURSIVE* = 0x8000
   OPEN_TREE_CLONE* = 1
@@ -76,5 +77,17 @@ proc pipe2*(fds: var array[2, cint], flags: cint): cint {.importc, header: "<uni
 proc ioctl*(fd: cint, req: culong): cint {.importc, header: "<sys/ioctl.h>", varargs.}
 proc getSigaction*(sig: cint, act: ptr Sigaction, old: var Sigaction): cint
   {.importc: "sigaction", header: "<signal.h>".}   # posix.sigaction won't take nil
+
+proc readlinkat_raw(dirfd: cint, pathname, buf: cstring, bufsiz: int): int {.importc: "readlinkat", header: "<unistd.h>".}
+
+const maxSymlinkLen = 1024
+proc readlinkat*(dirfd: cint, pathname: string): string =
+  var buf = newString(maxSymlinkLen)
+  let len = readlinkat_raw(dirfd, pathname.cstring, cast[cstring](beginStore(buf, buf.len)), buf.len)
+  endStore(buf)
+  if len < 0:
+    raiseOSError(osLastError(), "readlinkat")
+  buf.setLen(len)
+  return buf
 
 export Sigaction

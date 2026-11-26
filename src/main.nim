@@ -99,9 +99,7 @@ proc file(c: var Config, dest, content: string, mode = 0o444) =
   c.ops.add Op(kind: opFile, dest: dest, content: content, fileMode: mode)
 
 proc bindOrSymlink(c: var Config, src, dest: string) =
-  ## Re-create symbolic links instead of following them (e.g. /bin -> usr/bin).
-  if symlinkExists(src): c.symlink(expandSymlink(src), dest)
-  else: c.roBind(src, dest)
+  c.ops.add Op(kind: opBind, src: src, dest: dest, noFollowSymlink: true)
 
 proc addBasicDev(c: var Config) =
   ## A minimal /dev that's required to run basic programs in Linux.
@@ -416,12 +414,6 @@ proc bringUpLoopback() =
   check(linux.ioctl(s, SIOCGIFFLAGS, addr ifr), "SIOCGIFFLAGS lo")
   ifr.flags = ifr.flags or IFF_UP
   check(linux.ioctl(s, SIOCSIFFLAGS, addr ifr), "SIOCSIFFLAGS lo")
-
-proc mountFs(fstype, dest: string, flags: int, data = "") =
-  createDir(dest)
-  check(mount(fstype.cstring, dest.cstring, fstype.cstring, culong(flags),
-              if data == "": nil else: data.cstring),
-        "mount " & fstype & " on " & dest)
 
 proc setUpSandbox(c: var Config) =
   # In ns1, become root
