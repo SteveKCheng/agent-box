@@ -110,6 +110,13 @@ proc addBasicDev(c: var Config) =
   ## to disable it, as long as the sandbox gets its own IPC namespace,
   ## Unconditionally mounting (and creating the IPC namespace) avoids having to 
   ## add extra command-line parameters to the program.
+  ## 
+  ## For reference, POSIX requires only the following devices in /dev:
+  ##   - /dev/console
+  ##   - /dev/null
+  ##   - /dev/tty
+  ## See: https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap10.html
+
   c.tmpfs("/dev")
   for node in ["null", "zero", "full", "random", "urandom", "tty"]:
     c.devBind("/dev/" & node, optional = false)
