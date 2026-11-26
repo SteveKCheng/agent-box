@@ -62,6 +62,7 @@ import ./linux_calls as linux
 import ./process
 import ./failure
 import ./mount
+import ./manifest
 
 ## Internal configuration of agent-box.
 ## 
