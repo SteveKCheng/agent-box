@@ -355,9 +355,6 @@ proc buildConfig(o: Options): Config =
   c.dir("/etc")
   c.rwBind(o.workspace, realHome, optional = false)
 
-  for p in ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/opt"]:
-    c.bindOrSymlink(p, p)
-
   for manifestPath in o.manifests:
     let items = parseManifestEntries(manifestPath)
     c.ops.insert(items, pos = c.ops.len)
