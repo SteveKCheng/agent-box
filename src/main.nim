@@ -103,13 +103,19 @@ proc bindOrSymlink(c: var Config, src, dest: string) =
 
 proc addBasicDev(c: var Config) =
   ## A minimal /dev that's required to run basic programs in Linux.
-  ## Works the same as bwrap's --dev option, except that /dev/mqueue is mounted 
-  ## unconditionally.  
+  ##
+  ## Works similarly to bwrap's --dev option, except that:
   ## 
-  ## Few programs use POSIX message queues, but there is no security reason
-  ## to disable it, as long as the sandbox gets its own IPC namespace,
-  ## Unconditionally mounting (and creating the IPC namespace) avoids having to 
-  ## add extra command-line parameters to the program.
+  ##   - /dev/core (symlink to /proc/kcore) is not present;
+  ##     non-root programs cannot read kernel memory anyway
+  ##   - /dev is materialized as subdirectory of / rather than as a tmpfs mount,
+  ##     so that when / gets sealed to read-only at the end of setting up 
+  ##     the sandbox, /dev also becomes read-only then.
+  ##   - /dev/mqueue is mounted unconditionally. 
+  ##     Few programs use POSIX message queues, but there is no security reason
+  ##     to disable them, as long as the sandbox gets its own IPC namespace.
+  ##     Unconditionally mounting (and creating the IPC namespace) avoids adding
+  ##     extra command-line parameters to agent-box.
   ## 
   ## For reference, POSIX requires only the following devices in /dev:
   ##   - /dev/console
@@ -117,7 +123,7 @@ proc addBasicDev(c: var Config) =
   ##   - /dev/tty
   ## See: https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap10.html
 
-  c.tmpfs("/dev")
+  c.dir("/dev")
   for node in ["null", "zero", "full", "random", "urandom", "tty"]:
     c.devBind("/dev/" & node, optional = false)
   c.ops.add Op(kind: opDevpts, dest: "/dev/pts")
