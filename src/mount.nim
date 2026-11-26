@@ -1,4 +1,4 @@
-import std/[os, posix, strutils]
+import std/[os, posix, strformat, strutils]
 import ./failure
 import ./linux
 
@@ -24,7 +24,7 @@ type
     case kind*: OpKind
     of opBind:
       src*: string
-      readOnly*, optional*, devices*, noFollowSymlink*: bool
+      readOnly*, optional*, devices*, children*, noFollowSymlink*: bool
       bindSource: ref BindSource      ## from openBindSource
     of opDir, opTmpfs:
       mode*: int
@@ -57,13 +57,24 @@ proc `$*`(op: Op): string =
   of opDevpts: "devpts " & op.dest
   of opMqueue: "mqueue " & op.dest
 
+proc setMountAttr(fd: cint, readOnly, devices: bool, srcPath: string) =
+  var attr = MountAttr(attrSet: MOUNT_ATTR_NOSUID)
+  if readOnly: attr.attrSet = attr.attrSet or MOUNT_ATTR_RDONLY
+  if not devices: attr.attrSet = attr.attrSet or MOUNT_ATTR_NODEV
+  check(syscall(SYS_mount_setattr, fd, "".cstring, AT_EMPTY_PATH or AT_RECURSIVE,
+                addr attr, sizeof(attr)), "mount_setattr " & srcPath)
+
 proc createBindSource(op: Op): BindSource =
   ## Clone the source tree into a detached mount, while the host's file
   ## system is still visible. Read-only is applied to the whole tree at
   ## once with mount_setattr(), unlike bwrap, which remounts each submount.
 
   var flags = OPEN_TREE_CLONE or OPEN_TREE_CLOEXEC or AT_RECURSIVE
-  if op.noFollowSymlink:
+  if op.children:
+    if not op.noFollowSymlink: die("cannot follow symlinks when binding children")
+    # When binding children individually, the source path is not mounted
+    flags = OPEN_TREE_CLOEXEC
+  elif op.noFollowSymlink:
     flags = flags or AT_SYMLINK_NOFOLLOW
 
   var fd = cint(syscall(SYS_open_tree, AT_FDCWD, op.src.cstring, flags))
@@ -80,17 +91,16 @@ proc createBindSource(op: Op): BindSource =
 
   var st: Stat
   check(fstat(fd, st), "fstat " & op.src)
-  if op.noFollowSymlink and posix.S_ISLNK(st.st_mode):
+  if not op.children and op.noFollowSymlink and posix.S_ISLNK(st.st_mode):
     let symlinkTarget = readlinkat(fd, "")
     return BindSource(fd: transferFd(), symlinkTarget: symlinkTarget)
 
   let isDir = posix.S_ISDIR(st.st_mode)
 
-  var attr = MountAttr(attrSet: MOUNT_ATTR_NOSUID)
-  if op.readOnly: attr.attrSet = attr.attrSet or MOUNT_ATTR_RDONLY
-  if not op.devices: attr.attrSet = attr.attrSet or MOUNT_ATTR_NODEV
-  check(syscall(SYS_mount_setattr, fd, "".cstring, AT_EMPTY_PATH or AT_RECURSIVE,
-                addr attr, sizeof(attr)), "mount_setattr " & op.src)
+  if not op.children:
+    setMountAttr(fd, op.readOnly, op.devices, op.src)
+  elif not isDir:
+    die(fmt"the source path {op.src} must be a directory when binding its children individually")
 
   return BindSource(fd: transferFd(), isDir: isDir)
 
@@ -120,13 +130,55 @@ proc applyOp*(op: var Op) =
     let bindSource = move(op.bindSource)
     assert bindSource != nil                 # from openBindSource
     if bindSource.fd < 0: return             # optional, and not found
+
     if op.noFollowSymlink and bindSource.symlinkTarget != "":
+      # Create the symlink instead of bind-mounting the source
       createDir(op.dest.parentDir)
       createSymlink(bindSource.symlinkTarget, op.dest)
+
     else:
       createMountPoint(op.dest, bindSource.isDir)
-      check(syscall(SYS_move_mount, bindSource.fd, "".cstring, AT_FDCWD, op.dest.cstring,
-                    MOVE_MOUNT_F_EMPTY_PATH), "move_mount " & op.dest)
+
+      # Bind-mount individual entries directly under the source path
+      if op.children:
+        # Re-open the O_PATH fd to the source path with O_DIRECTORY,
+        # so entries can be read with readdir
+        let dirFd = check(openat(bindSource.fd, ".".cstring, O_RDONLY or O_DIRECTORY or O_CLOEXEC), 
+                          fmt"openat {op.src}")
+        defer: discard posix.close(dirFd)
+        let dir = fdopendir(dirFd)
+        if dir == nil: die(fmt"could not open directory {op.src} for reading")
+        defer: discard posix.closedir(dir)
+
+        # Loop over immediate directory entries
+        while true:
+          var dirEntry = readdir(dir)
+          if dirEntry == nil: break
+
+          var fileName = cast[cstring](addr dirEntry.d_name)
+          if fileName == "." or fileName == "..": continue
+          let srcPath = op.src / $fileName
+          let destPath = op.dest / $fileName
+
+          # Open the actual file or subdirectory to mount it
+          var fileFd = cint(syscall(SYS_open_tree, bindSource.fd, fileName, OPEN_TREE_CLONE or OPEN_TREE_CLOEXEC))
+          if fileFd < 0: raiseOSError(osLastError(), fmt"open_tree {srcPath}")
+          defer: discard posix.close(fileFd)
+          setMountAttr(fileFd, op.readOnly, op.devices, srcPath)
+
+          var st: Stat
+          check(fstat(fileFd, st), fmt"fstat {srcPath}")
+
+          createMountPoint(destPath, isDir = posix.S_ISDIR(st.st_mode))
+
+          check(syscall(SYS_move_mount, fileFd, "".cstring, AT_FDCWD, destPath.cstring,
+                        MOVE_MOUNT_F_EMPTY_PATH), "move_mount " & destPath)
+        
+      # Bind-mount the source path itself
+      else:
+        check(syscall(SYS_move_mount, bindSource.fd, "".cstring, AT_FDCWD, op.dest.cstring,
+                      MOVE_MOUNT_F_EMPTY_PATH), "move_mount " & op.dest)
+
   of opDir:
     createDir(op.dest)
   of opTmpfs:

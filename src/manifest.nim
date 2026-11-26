@@ -88,7 +88,7 @@ proc parseManifestEntry(baseDir: string, fields: seq[string]): Op =
   # Keywords in the manifest that are either present or not present, 
   # and do not take values
   type FlagName = enum 
-    dev, ro, rw, tmpfs, dir, symlink, `try`
+    dev, ro, rw, tmpfs, dir, symlink, children, `try`
   var flags: array[low(FlagName)..high(FlagName), bool]
 
   var consumedFields = newSeq[bool](fields.len)
@@ -102,9 +102,9 @@ proc parseManifestEntry(baseDir: string, fields: seq[string]): Op =
   for rawItem in opField.split(sep=','):
     let item = rawItem.strip(chars={ ' ', '\t' })
     for flagName in FlagName:
-      if item == $(flagName): 
+      if item == $flagName: 
         if flags[flagName]:
-          reportError(fmt"{$(flagName)} specified more than once")
+          reportError(fmt"{$flagName} specified more than once")
         flags[flagName] = true
         break
 
@@ -143,22 +143,26 @@ proc parseManifestEntry(baseDir: string, fields: seq[string]): Op =
 
   let op =
     if consumeFlag(FlagName.dev):
+      let children = consumeFlag(FlagName.children)
       Op(kind: opBind, src: consumeSrc(), dest: consumeDest(), 
          devices: true, 
          optional: consumeFlag(FlagName.`try`), 
-         noFollowSymlink: consumeFlag(FlagName.symlink))
+         children: children,
+         noFollowSymlink: consumeFlag(FlagName.symlink) or children)
     elif consumeFlag(FlagName.ro): 
+      let children = consumeFlag(FlagName.children)
       Op(kind: opBind, src: consumeSrc(), dest: consumeDest(),
          readOnly: true, 
-         devices: true, 
          optional: consumeFlag(FlagName.`try`), 
-         noFollowSymlink: consumeFlag(FlagName.symlink))
+         children: children,
+         noFollowSymlink: consumeFlag(FlagName.symlink) or children)
     elif consumeFlag(FlagName.rw): 
+      let children = consumeFlag(FlagName.children)
       Op(kind: opBind, src: consumeSrc(), dest: consumeDest(),
          readOnly: false, 
-         devices: true, 
          optional: consumeFlag(FlagName.`try`), 
-         noFollowSymlink: consumeFlag(FlagName.symlink))
+         children: children,
+         noFollowSymlink: consumeFlag(FlagName.symlink) or children)
     elif consumeFlag(FlagName.tmpfs): 
       Op(kind: opTmpfs, dest: consumeSrc())
     elif consumeFlag(FlagName.dir): 
