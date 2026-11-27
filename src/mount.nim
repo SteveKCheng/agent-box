@@ -77,13 +77,8 @@ proc createBindSource(op: Op): BindSource =
     if op.optional and errno == ENOENT: 
       return BindSource(fd: -1)
     raiseOSError(osLastError(), "open_tree " & op.src)
-  defer: discard posix.close(fd)
 
-  proc transferFd(): cint =
-    let fdToTransfer = fd;
-    fd = -1
-    return fdToTransfer
-  return BindSource(fd: transferFd())
+  return BindSource(fd: fd)
 
 proc openBindSource*(op: var Op) =
   let b = createBindSource(op)
@@ -145,7 +140,7 @@ proc applyOp*(op: var Op) =
 
     # Bind-mount individual entries directly under the source directory
     if op.children:
-      # Re-open the O_PATH fd to the source path with O_DIRECTORY,
+      # Re-open the O_PATH-restricted fd to the source path without O_PATH,
       # so entries can be read with readdir
       let dirFd = check(openat(bindSource.fd, ".".cstring, O_RDONLY or O_DIRECTORY or O_CLOEXEC), 
                         fmt"openat {op.src}")
