@@ -64,19 +64,37 @@ proc createBindSource(op: Op): BindSource =
   ## system is still visible. Read-only is applied to the whole tree at
   ## once with mount_setattr(), unlike bwrap, which remounts each submount.
 
-  var flags = OPEN_TREE_CLONE or OPEN_TREE_CLOEXEC or AT_RECURSIVE
-  if op.children:
-    if not op.noFollowSymlink: die("cannot follow symlinks when binding children")
-    # When binding children individually, the source path is not mounted
-    flags = OPEN_TREE_CLOEXEC
-  elif op.noFollowSymlink:
-    flags = flags or AT_SYMLINK_NOFOLLOW
+  var fd: cint
 
-  var fd = cint(syscall(SYS_open_tree, AT_FDCWD, op.src.cstring, flags))
+  if op.children:
+    # Children cannot follow symlinks because they get opened after the original
+    # root filesystem has been pivoted away, so they might not resolve to the
+    # correct target.  To follow symlinks properly, we could open all of the 
+    # children before pivoting, but BindSource would need to keep a list of
+    # all the children, and if there are many files in the directory, we may
+    # run afoul of limits on the number of open file descriptors.
+    if not op.noFollowSymlink: die("cannot follow symlinks when binding children")
+    
+    # We obviously require the source to be a directory, which implies we must 
+    # follow symlinks (unlike the children).  The parent directory is not
+    # bind-mounted, so we do not set the flag OPEN_TREE_CLONE on open_tree.
+    # sys_tree documents that, without OPEN_TREE_CLONE, the file descriptor it 
+    # returns is effectively the same kind as returned from openat.  And using
+    # openat directly has the advantage that we can check for the source path
+    # being a directory without having to call fstat on it.
+    fd = openat(AT_FDCWD, op.src.cstring, O_PATH or O_DIRECTORY or O_CLOEXEC)
+    if fd < 0 and errno == ENOTDIR:
+      raiseOSError(osLastError(), fmt"{op.src} must be a directory to bind-mount its children")
+
+  else:
+    let flags = OPEN_TREE_CLONE or OPEN_TREE_CLOEXEC or AT_RECURSIVE or
+                (if op.noFollowSymlink: AT_SYMLINK_NOFOLLOW else: cint(0))
+    fd = cint(syscall(SYS_open_tree, AT_FDCWD, op.src.cstring, flags))
+  
   if fd < 0:
-    if op.optional and errno == ENOENT: 
-      return BindSource(fd: -1)
-    raiseOSError(osLastError(), "open_tree " & op.src)
+    if op.optional and errno == ENOENT: return BindSource(fd: -1)
+    raiseOSError(osLastError(), 
+      if op.children: fmt"openat {op.src}" else: fmt"open_tree {op.src}")
 
   return BindSource(fd: fd)
 
