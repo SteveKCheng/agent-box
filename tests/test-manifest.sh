@@ -4,11 +4,10 @@ set -u
 # and the reporting of faulty entries. Prints ok/FAIL for each check,
 # and exits with status 1 if any check failed.
 cd "$(dirname -- "$0")"
-ws=$PWD/workspace
-mkdir -p "$ws"
+rm -rf scratch
+. ./lib.sh
 
 # Fixtures, which the manifests in manifests/ refer to by relative paths
-rm -rf scratch
 mkdir -p scratch/tree/sub scratch/rw scratch/rwc scratch/subm/m
 echo alpha > scratch/tree/a.txt
 echo beta > scratch/tree/sub/b.txt
@@ -20,24 +19,10 @@ echo old > scratch/rwc/f
 echo outer > scratch/subm/outer
 tree_ls=$'a.txt\nabs-link\nrel-link\nsub\nwith space.txt'
 
-failures=0
-
 # Usage: run MANIFEST COMMAND
 # Runs the shell command in a sandbox with the manifest, after base.paths.
 run() {
-  ../agent-box --workspace "$ws" -m base.paths -m "manifests/$1" -- /bin/sh -c "$2" 2>&1
-}
-
-# Usage: check DESCRIPTION EXPECTED ACTUAL
-check() {
-  if [ "$2" = "$3" ]; then
-    echo "ok   $1"
-  else
-    echo "FAIL $1"
-    echo "       expected: ${2//$'\n'/$'\n'                 }"
-    echo "       actual:   ${3//$'\n'/$'\n'                 }"
-    failures=$((failures + 1))
-  fi
+  box -m "manifests/$1" -- /bin/sh -c "$2" 2>&1
 }
 
 # Is DEST a mount point inside the sandbox? Prints yes or no.
@@ -120,5 +105,4 @@ error parsing row 9: unknown flag chidren" \
       "$(grep '^error' <<< "$err_out")"
 check "valid entries still applied" $'ran\nvalid bound' "$(grep -v '^error' <<< "$err_out")"
 
-echo
-if [ $failures -eq 0 ]; then echo "all passed"; else echo "$failures failed"; exit 1; fi
+finish

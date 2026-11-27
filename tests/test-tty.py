@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Terminal tests: types into an interactive bash in a new pseudo-terminal,
-as a user would, and prints what appears on the terminal.
+as a user would, prints what appears on the terminal, and checks it.
 
 Run: python3 -I test-tty.py"""
-import os, pty, select, sys, time
+import os, pty, re, select, sys, time
 
 here = os.path.dirname(os.path.abspath(__file__))
 box = f"{here}/../agent-box --workspace {here}/workspace -m {here}/base.paths"
@@ -42,4 +42,23 @@ for text, wait in script:
     os.write(fd, text.encode())
     drain(wait)
 os.waitpid(pid, 0)
-sys.stdout.write(out.decode(errors="replace").replace("\r", ""))
+transcript = out.decode(errors="replace").replace("\r", "")
+sys.stdout.write(transcript + "\n")
+
+checks = [
+    ("Ctrl-C kills the command with SIGINT", r"^\^?C?exit status 130$"),
+    ("Ctrl-Z stops the sandbox as a job", r"^\[1\]\+\s+Stopped\s+.*agent-box .*sleep 1; echo slept"),
+    ("the command is stopped too", r"^T\s+sleep 1$"),
+    ("fg resumes it", r"^slept$"),
+    ("job control in a shell in the sandbox", r"^\[1\]\+\s+Running\s+sleep 30 &$"),
+]
+failures = 0
+for desc, regex in checks:
+    if re.search(regex, transcript, re.MULTILINE):
+        print(f"ok   {desc}")
+    else:
+        print(f"FAIL {desc}\n       expected: a line matching /{regex}/")
+        failures += 1
+print()
+print("all passed" if failures == 0 else f"{failures} failed")
+sys.exit(1 if failures else 0)

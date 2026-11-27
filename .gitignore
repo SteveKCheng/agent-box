@@ -2,3 +2,4 @@ nim-cache/
 agent-box
 tests/workspace/
 tests/scratch/
+tests/logs/
