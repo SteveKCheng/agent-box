@@ -98,9 +98,6 @@ proc symlink(c: var Config, target, dest: string) =
 proc file(c: var Config, dest, content: string, mode = 0o444) =
   c.ops.add Op(kind: opFile, dest: dest, content: content, fileMode: mode)
 
-proc bindOrSymlink(c: var Config, src, dest: string) =
-  c.ops.add Op(kind: opBind, src: src, dest: dest, noFollowSymlink: true)
-
 proc addBasicDev(c: var Config) =
   ## A minimal /dev that's required to run basic programs in Linux.
   ##

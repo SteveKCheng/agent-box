@@ -96,3 +96,10 @@ proc openat*(dirfd: cint, pathname: cstring, flags: cint): cint {.importc, heade
 proc fdopendir*(dirfd: cint): ptr posix.DIR {.importc, header: "<dirent.h>", sideEffect.}
 
 export Sigaction
+
+# errno is a thread-local variable in C libraries.  Some library calls like readdir
+# return NULL both to indicate completion and error.  Completion can only be distinguished from
+# error by the library not overwriting errno.  But the library function is mis-designed so that 
+# it does not reset errno by itself on success, so the caller has to do so.
+proc resetErrno*() =
+  errno = 0

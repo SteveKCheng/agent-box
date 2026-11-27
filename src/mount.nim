@@ -8,8 +8,12 @@ import ./linux
 # operations, applied in order inside the new root, like bwrap's arguments.
 
 type
+  ## Captured handle to the source of a filesystem mount, required
+  ## to access it after the original root filesystem has been pivoted away
+  ## in the sandbox.
   BindSource = object
-    ## FD opened to the source path
+    ## File descriptor opened to the source path.
+    ## This FD is a detached bind-mount (from open_tree), unless Op.children is true.
     fd: cint = -1
 
   OpKind* = enum
@@ -32,13 +36,15 @@ type
     of opProc, opDevpts, opMqueue:
       discard
 
+# Resource management for BindSource
 proc `=destroy`(self: var BindSource) =
   if self.fd >= 0:
     discard posix.close(self.fd)
     self.fd = -1
-
 proc `=wasMoved`(self: var BindSource) =
   self.fd = -1
+proc `=copy`(self: var BindSource, src: BindSource) {.error.}
+proc `=dup`(src: BindSource): BindSource {.error.}
 
 proc `$*`(op: Op): string =
   case op.kind
@@ -146,24 +152,38 @@ proc applyOp*(op: var Op) =
       # so entries can be read with readdir
       let dirFd = check(openat(bindSource.fd, ".".cstring, O_RDONLY or O_DIRECTORY or O_CLOEXEC), 
                         fmt"openat {op.src}")
-      defer: discard posix.close(dirFd)
       let dir = fdopendir(dirFd)
       if dir == nil: 
-        raiseOSError(osLastError(), fmt"could not open directory {op.src} for reading")
-      defer: discard posix.closedir(dir)
+        let error = osLastError()
+        discard posix.close(dirFd)
+        raiseOSError(error, fmt"could not open directory {op.src} for reading")
+      defer: discard posix.closedir(dir)     # successful fdopendir takes ownership of dirFd
 
       # Loop over immediate directory entries except "." and ".."
       while true:
+        resetErrno()
         var dirEntry = readdir(dir)
-        if dirEntry == nil: break
-        var fileName = cast[cstring](addr dirEntry.d_name)
+        if dirEntry == nil: 
+          let error = osLastError()
+          if error == OSErrorCode(0): break
+          raiseOSError(error, fmt"failed to read an entry in the open directory {op.src}")
+
+        let fileName = cast[cstring](addr dirEntry.d_name)
         if fileName == "." or fileName == "..": continue
         let srcPath = op.src / $fileName
         let destPath = op.dest / $fileName
 
-        # Open the actual file or subdirectory to mount it
-        var fileFd = cint(syscall(SYS_open_tree, dirFd, fileName, 
-                                  OPEN_TREE_CLONE or OPEN_TREE_CLOEXEC or AT_SYMLINK_NOFOLLOW))
+        # Open the actual file or subdirectory to mount it.
+        #
+        # Note on why we need AT_RECURSIVE here:
+        #   Typically the user would direct us to mount individual children in
+        #   in a directory with bind mounts.  But in a user namespace, mounts 
+        #   inherited from the host are locked, and the Linux kernel rejects a 
+        #   non-recursive clone of a mount with locked children.  We would rather 
+        #   that setting up the sandbox not fail in such cases.
+        let fileFd = cint(syscall(SYS_open_tree, dirFd, fileName, 
+                                  OPEN_TREE_CLONE or OPEN_TREE_CLOEXEC or 
+                                  AT_RECURSIVE or AT_SYMLINK_NOFOLLOW))
         if fileFd < 0: raiseOSError(osLastError(), fmt"open_tree {srcPath}")
         defer: discard posix.close(fileFd)
 
