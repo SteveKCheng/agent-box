@@ -1,0 +1,7 @@
+# Minimal system for the tests: programs and libraries from the host
+# (merged /usr: /bin etc. are symlinks on Fedora, directories elsewhere)
+ro,symlink /usr
+ro,symlink,try /bin
+ro,symlink,try /sbin
+ro,symlink,try /lib
+ro,symlink,try /lib64
