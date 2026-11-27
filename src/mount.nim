@@ -28,8 +28,11 @@ type
       src*: string
       readOnly*, optional*, devices*, children*, noFollowSymlink*: bool
       bindSource: ref BindSource      ## from openBindSource
-    of opDir, opTmpfs:
-      mode*: UnixPerm
+    of opDir:
+      dirPerm*: UnixPerm
+    of opTmpfs:
+      tmpfsPerm*: UnixPerm
+      size*: int64      ## limit on size tmpfs enforced by mount option; -1 means not limited
     of opSymlink:
       target*: string
     of opFile:
@@ -63,7 +66,7 @@ proc `$`*(op: Op): string =
       (if op.children: " children" else: "") & 
       (if op.noFollowSymlink: " symlink" else: "")
   of opDir: "dir " & op.dest
-  of opTmpfs: "tmpfs (mode " & $op.mode & ") " & op.dest
+  of opTmpfs: "tmpfs (mode " & $op.tmpfsPerm & ") " & op.dest
   of opSymlink: "symlink " & op.target & " " & op.dest
   of opFile: "file " & op.dest & " <<" & op.content.strip.replace("\n", "\\n") & ">>"
   of opProc: "proc " & op.dest
@@ -229,7 +232,9 @@ proc applyOp*(op: var Op) =
     createDir(op.dest)
 
   of opTmpfs:
-    mountFs("tmpfs", op.dest, MS_NOSUID or MS_NODEV, "mode=0" & $op.mode)
+    var mountStr = "mode=0" & $op.tmpFsPerm
+    if op.size >= 0: mountStr.add(fmt",size={op.size}")
+    mountFs("tmpfs", op.dest, MS_NOSUID or MS_NODEV, mountStr)
 
   of opSymlink:
     createDir(op.dest.parentDir)

@@ -90,9 +90,9 @@ proc rwBind(c: var Config, src: string, dest = "", optional = true) =
 proc devBind(c: var Config, path: string, optional = true) =
   c.ops.add Op(kind: opBind, src: path, dest: path, devices: true, optional: optional)
 proc tmpfs(c: var Config, dest: string, mode = UnixPermDefaultDir) =
-  c.ops.add Op(kind: opTmpfs, dest: dest, mode: mode)
+  c.ops.add Op(kind: opTmpfs, dest: dest, tmpFsPerm: mode, size: -1)
 proc dir(c: var Config, dest: string, mode = UnixPermDefaultDir) =
-  c.ops.add Op(kind: opDir, dest: dest, mode: mode)
+  c.ops.add Op(kind: opDir, dest: dest, dirPerm: mode)
 proc symlink(c: var Config, target, dest: string) =
   c.ops.add Op(kind: opSymlink, target: target, dest: dest)
 proc file(c: var Config, dest, content: string, mode = 0o444) =

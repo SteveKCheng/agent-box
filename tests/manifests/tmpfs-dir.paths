@@ -1,4 +1,4 @@
-tmpfs /t/tmp
+tmpfs,size=1M /t/tmp
 dir /t/dir
 # Later operations apply inside earlier ones
 ro ../scratch/tree /t/tmp/inner

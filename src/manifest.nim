@@ -1,4 +1,4 @@
-import std/[os, strutils, strformat]
+import std/[os, strutils, strformat, parseutils]
 import ./mount
 
 type
@@ -108,6 +108,19 @@ func parseUnixPerm(input: string): UnixPerm =
     raise (ref ParseError)(msg: fmt"invalid setting for permissions: '{input}'")
 
   return UnixPerm(value)
+
+func parseStorageSize(input: string): int64 =
+  ## Parse a storage size measured in bytes.
+  ## 
+  ## Suffixes are accepted as in parseUtils.parseSize. 
+  ## 
+  ## The size is restricted to 2^63-1 (largest value for int64), instead
+  ## of 2^64-1, to avoid bugs in code other than our own, e.g. libc APIs
+  ## might use ssize_t instead of size_t to represent file lengths.  
+  var value: int64
+  if input.len == 0 or parseUtils.parseSize(input, value, alwaysBin=true) != input.len:
+    raise (ref ParseError)(msg: fmt"invalid specification for a storage size: '{input}'")
+  return value
 
 proc parseManifestEntry(baseDir: string, fields: seq[string]): Op =
   proc reportError(msg: string) {.noreturn.} =
@@ -227,10 +240,11 @@ proc parseManifestEntry(baseDir: string, fields: seq[string]): Op =
          noFollowSymlink: consumeFlag(FlagName.symlink) or children)
     elif consumeFlag(FlagName.tmpfs): 
       Op(kind: opTmpfs, dest: consumeSrc(), 
-         mode: consumeSetting(SettingName.perm, UnixPermDefaultDir, parseUnixPerm))
+         tmpfsPerm: consumeSetting(SettingName.perm, UnixPermDefaultDir, parseUnixPerm),
+         size: consumeSetting(SettingName.size, -1'i64, parseStorageSize))
     elif consumeFlag(FlagName.dir): 
       Op(kind: opDir, dest: consumeSrc(),
-         mode: consumeSetting(SettingName.perm, UnixPermDefaultDir, parseUnixPerm))
+         dirPerm: consumeSetting(SettingName.perm, UnixPermDefaultDir, parseUnixPerm))
     elif consumeFlag(FlagName.symlink): 
       if fields.len < 3 or fields[1] == "": 
         reportError("symlink target and destination must be specified and non-empty")
