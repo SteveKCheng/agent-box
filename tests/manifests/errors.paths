@@ -1,0 +1,11 @@
+# Each faulty line is reported with its line number
+ro
+bogus /t/x
+ro,rw ../scratch/tree /t/x
+ro,ro ../scratch/tree /t/x
+ro ../scratch/tree /t/x extra
+ro "../scratch/unterminated
+tmpfs,try /t/x
+ro,chidren ../scratch/tree /t/typo
+# A valid line after the faulty ones
+ro ../scratch/tree /t/valid

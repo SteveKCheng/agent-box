@@ -1,0 +1,8 @@
+# ro,symlink copies a symlink as a symlink; ro without it follows the link
+ro,symlink ../scratch/tree-link /t/kept-link
+ro ../scratch/tree-link /t/followed-link
+# ro,symlink on a non-symlink is an ordinary bind
+ro,symlink ../scratch/tree /t/not-a-link
+# A new symlink: the target is taken literally, not resolved
+symlink /usr/bin /t/made-link
+symlink ../relative/target /t/made-relative-link

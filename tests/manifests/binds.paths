@@ -1,0 +1,10 @@
+# Plain binds. Relative paths are relative to this manifest's directory.
+ro ../scratch/tree /t/ro
+rw ../scratch/rw /t/rw
+ro "../scratch/tree/with space.txt" "/t/file with space"
+ro,try ../scratch/does-not-exist /t/missing
+# Without a destination, the source path is used
+ro /etc/os-release
+# Device nodes work only with "dev"
+ro /dev/zero /t/ro-zero
+dev /dev/zero /t/dev-zero

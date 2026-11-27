@@ -1,0 +1,4 @@
+# Each entry directly under the source is bound separately
+ro,children ../scratch/tree /t/c
+rw,children ../scratch/rwc /t/rwc
+ro,children,try ../scratch/does-not-exist /t/missing
