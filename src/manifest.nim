@@ -97,6 +97,18 @@ proc tryParseEnum[T: enum](input: string, value: out T): bool =
   value = default(T)
   return false
 
+func parseUnixPerm(input: string): UnixPerm = 
+  var value = 0o10000'u16   # Sentinel for when ValueError is raised below
+  try: value = strutils.fromOct[uint16](input)
+  except ValueError: discard
+
+  # Linux has 3 special bits.  
+  # They are not useful in sandboxes, but we parse them anyway.
+  if value >= 0o10000'u16 or input.len > 4:
+    raise (ref ParseError)(msg: fmt"invalid setting for permissions: '{input}'")
+
+  return UnixPerm(value)
+
 proc parseManifestEntry(baseDir: string, fields: seq[string]): Op =
   proc reportError(msg: string) {.noreturn.} =
     raise (ref ParseError)(msg: msg)
@@ -157,13 +169,15 @@ proc parseManifestEntry(baseDir: string, fields: seq[string]): Op =
     flags[which] = false
     return oldValue
 
-  proc consumeSetting[T](which: SettingName, parser: proc (input: string): T): T =
+  proc consumeSetting[T](which: SettingName, default: T, parser: proc (input: string): T): T =
     ## Query a setting that may have been specified by the user.
     ## The user's input is converted from a string to a value of type T via
     ## the supplied parser.  Afterwards, the setting is cleared (to the empty string)
     ## so that unused settings can be checked at the end of parsing. 
     ## Naturally, this procedure can only be called up to once for each flag.
-    let value = parser(settings[which])
+    let input = settings[which]
+    if input == "": return default
+    let value = parser(input)
     settings[which] = ""
     return value
 
@@ -212,9 +226,11 @@ proc parseManifestEntry(baseDir: string, fields: seq[string]): Op =
          children: children,
          noFollowSymlink: consumeFlag(FlagName.symlink) or children)
     elif consumeFlag(FlagName.tmpfs): 
-      Op(kind: opTmpfs, dest: consumeSrc())
+      Op(kind: opTmpfs, dest: consumeSrc(), 
+         mode: consumeSetting(SettingName.perm, UnixPermDefaultDir, parseUnixPerm))
     elif consumeFlag(FlagName.dir): 
-      Op(kind: opDir, dest: consumeSrc())
+      Op(kind: opDir, dest: consumeSrc(),
+         mode: consumeSetting(SettingName.perm, UnixPermDefaultDir, parseUnixPerm))
     elif consumeFlag(FlagName.symlink): 
       if fields.len < 3 or fields[1] == "": 
         reportError("symlink target and destination must be specified and non-empty")

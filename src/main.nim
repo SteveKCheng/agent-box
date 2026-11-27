@@ -89,10 +89,10 @@ proc rwBind(c: var Config, src: string, dest = "", optional = true) =
                optional: optional)
 proc devBind(c: var Config, path: string, optional = true) =
   c.ops.add Op(kind: opBind, src: path, dest: path, devices: true, optional: optional)
-proc tmpfs(c: var Config, dest: string, mode = 0o755) =
+proc tmpfs(c: var Config, dest: string, mode = UnixPermDefaultDir) =
   c.ops.add Op(kind: opTmpfs, dest: dest, mode: mode)
-proc dir(c: var Config, dest: string) =
-  c.ops.add Op(kind: opDir, dest: dest, mode: 0o755)
+proc dir(c: var Config, dest: string, mode = UnixPermDefaultDir) =
+  c.ops.add Op(kind: opDir, dest: dest, mode: mode)
 proc symlink(c: var Config, target, dest: string) =
   c.ops.add Op(kind: opSymlink, target: target, dest: dest)
 proc file(c: var Config, dest, content: string, mode = 0o444) =
@@ -337,11 +337,11 @@ proc buildConfig(o: Options): Config =
   c.addBasicDev()
 
   c.roBind("/sys")
-  c.tmpfs("/tmp", 0o1777)
+  c.tmpfs("/tmp", UnixPermTempDir)
   c.tmpfs("/run")
   c.dir("/run/lock")
   c.dir("/run/user/" & $c.targetUid)
-  c.tmpfs("/dev/shm", 0o1777)
+  c.tmpfs("/dev/shm", UnixPermTempDir)
   c.dir("/var")
   c.symlink("../run", "/var/run")
   c.symlink("../run/lock", "/var/lock")

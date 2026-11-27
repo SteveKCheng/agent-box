@@ -19,6 +19,8 @@ type
   OpKind* = enum
     opBind, opDir, opTmpfs, opSymlink, opFile, opProc, opDevpts, opMqueue
 
+  UnixPerm* = distinct uint16
+
   Op* = object
     dest*: string
     case kind*: OpKind
@@ -27,7 +29,7 @@ type
       readOnly*, optional*, devices*, children*, noFollowSymlink*: bool
       bindSource: ref BindSource      ## from openBindSource
     of opDir, opTmpfs:
-      mode*: int
+      mode*: UnixPerm
     of opSymlink:
       target*: string
     of opFile:
@@ -35,6 +37,13 @@ type
       fileMode*: int
     of opProc, opDevpts, opMqueue:
       discard
+
+const
+  UnixPermDefaultDir* = UnixPerm(0o755'u16)  ## Standard permissions for a non-temporary directory
+  UnixPermDefaultFile* = UnixPerm(0o644'u16) ## Standard permissions for a file
+  UnixPermTempDir* = UnixPerm(0o1777'u16)    ## Standard permissions for a temporary directory
+
+func `$`*(perm: UnixPerm): string = perm.uint16.int.toOct(4)
 
 # Resource management for BindSource
 proc `=destroy`(self: var BindSource) =
@@ -54,7 +63,7 @@ proc `$`*(op: Op): string =
       (if op.children: " children" else: "") & 
       (if op.noFollowSymlink: " symlink" else: "")
   of opDir: "dir " & op.dest
-  of opTmpfs: "tmpfs (mode " & op.mode.toOct(4) & ") " & op.dest
+  of opTmpfs: "tmpfs (mode " & $op.mode & ") " & op.dest
   of opSymlink: "symlink " & op.target & " " & op.dest
   of opFile: "file " & op.dest & " <<" & op.content.strip.replace("\n", "\\n") & ">>"
   of opProc: "proc " & op.dest
@@ -220,7 +229,7 @@ proc applyOp*(op: var Op) =
     createDir(op.dest)
 
   of opTmpfs:
-    mountFs("tmpfs", op.dest, MS_NOSUID or MS_NODEV, "mode=0" & op.mode.toOct(4))
+    mountFs("tmpfs", op.dest, MS_NOSUID or MS_NODEV, "mode=0" & $op.mode)
 
   of opSymlink:
     createDir(op.dest.parentDir)
