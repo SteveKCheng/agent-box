@@ -5,6 +5,8 @@ type
   ParseError* = object of CatchableError
     column: int
 
+const Whitespace = { ' ', '\t' }
+
 proc splitWhitespaceSeparatedFields(line: string): seq[string] =
   var fields: seq[string] 
   var currentString: string
@@ -26,13 +28,14 @@ proc splitWhitespaceSeparatedFields(line: string): seq[string] =
     inc i
 
     if not isQuoted:
-      case c:
-        of ' ', '\t': commitField()
-        of '"': 
-          if currentString != "": 
-            reportError("quote cannot appear in the middle of a field without being quoted")
-          isQuoted = true
-        else: currentString.add(c)
+      if c in Whitespace:
+        commitField()
+      elif c == '"':
+        if currentString != "": 
+          reportError("quote cannot appear in the middle of a field without being quoted")
+        isQuoted = true
+      else:
+        currentString.add(c)
 
     else:
       let hasNextChar = (i < line.len)
@@ -40,7 +43,7 @@ proc splitWhitespaceSeparatedFields(line: string): seq[string] =
       case c:
         of '"': 
           inc i
-          if d == ' ' or d == '\t' or not hasNextChar:
+          if d in Whitespace or not hasNextChar:
             commitField()
           elif d == '"':
             currentString.add('"')
@@ -74,12 +77,25 @@ iterator configLines2(path: string): tuple[row: int, line: string] =
   var row = 0
   for rawLine in lines(path):
     inc row
-    let line = rawLine.strip(chars = { ' ', '\t' })
+    let line = rawLine.strip(chars=Whitespace)
     if line.len > 0 and not line.startsWith('#'):
       yield (row, line)
 
 func makeAbsolute(baseDir: string, path: string): string = 
   if os.isAbsolute(path): path else: baseDir / path
+
+proc tryParseEnum[T: enum](input: string, value: out T): bool =
+  ## Compare the input string to the string representation of the values of
+  ## enum T, reporting whether a value matched and which one.
+  ## 
+  ## The string is compared lexicographically without any case folding
+  ## or normalization.
+  for v in T:
+    if input == $v:
+      value = v
+      return true
+  value = default(T)
+  return false
 
 proc parseManifestEntry(baseDir: string, fields: seq[string]): Op =
   proc reportError(msg: string) {.noreturn.} =
@@ -91,6 +107,11 @@ proc parseManifestEntry(baseDir: string, fields: seq[string]): Op =
     dev, ro, rw, tmpfs, dir, symlink, children, `try`
   var flags: array[low(FlagName)..high(FlagName), bool]
 
+  # Keywords in the manifest that take an argument
+  type SettingName = enum 
+    perm, size
+  var settings: array[low(SettingName)..high(SettingName), string]
+
   var consumedFields = newSeq[bool](fields.len)
 
   # Shouldn't happen since configLines2 skips empty lines
@@ -99,14 +120,34 @@ proc parseManifestEntry(baseDir: string, fields: seq[string]): Op =
   let opField = fields[0]
   consumedFields[0] = true
 
-  for rawItem in opField.split(sep=','):
-    let item = rawItem.strip(chars={ ' ', '\t' })
-    for flagName in FlagName:
-      if item == $flagName: 
-        if flags[flagName]:
-          reportError(fmt"{$flagName} specified more than once")
-        flags[flagName] = true
-        break
+  # Parse flags and settings, in the following format:
+  #   The specification field consists of one or more clauses, separated by comma.
+  #   Then each clause is of the form of a word (FlagName), or 
+  #   of the form "key=value" (with key being SettingName).
+  #   Whitespace around the word/key/value will be stripped.
+  #   None of word/key/value can be empty strings.
+  for clause in opField.split(sep=','):
+    let eqIndex = clause.find('=')
+    let key = if eqIndex > 0: clause[0..(eqIndex-1)].strip(chars=Whitespace)
+              else: clause.strip(chars=Whitespace)
+    let arg = if eqIndex > 0: clause[(eqIndex+1)..^1].strip(chars=Whitespace)
+              else: ""
+    if eqIndex == 0 or key.len == 0: reportError(fmt"invalid syntax in specification: '{clause}'")
+    if eqIndex < 0:
+      var flagName: FlagName
+      if tryParseEnum(key, flagName):
+        if not flags[flagName]: flags[flagName] = true
+        else: reportError(fmt"{$flagName} specified more than once")
+      else:
+        reportError(fmt"unrecognized flag or operation '{key}'")
+    else:
+      var settingName: SettingName
+      if tryParseEnum(key, settingNAme):
+        if arg.len == 0: reportError($"argument for '{$settingName}=' may not be empty" )
+        if settings[settingName].len == 0: settings[settingName] = arg
+        else: reportError(fmt"'{$settingName}=' specified more than once")
+      else:
+        reportError(fmt"unrecognized setting key '{key}='")
 
   proc consumeFlag(which: FlagName): bool =
     ## Take the value of a flag, and then reset the flag to false 
@@ -116,10 +157,17 @@ proc parseManifestEntry(baseDir: string, fields: seq[string]): Op =
     flags[which] = false
     return oldValue
 
-  # 
-  # Parsing fields that are paths
-  # 
+  proc consumeSetting[T](which: SettingName, parser: proc (input: string): T): T =
+    ## Query a setting that may have been specified by the user.
+    ## The user's input is converted from a string to a value of type T via
+    ## the supplied parser.  Afterwards, the setting is cleared (to the empty string)
+    ## so that unused settings can be checked at the end of parsing. 
+    ## Naturally, this procedure can only be called up to once for each flag.
+    let value = parser(settings[which])
+    settings[which] = ""
+    return value
 
+  # Parsing fields that are paths
   var srcPath: string ## cache for return value of consumeSrc
   proc consumeSrc(): string =
     ## Interpret the second field as a source path, and mark it as consumed.
