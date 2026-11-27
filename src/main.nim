@@ -168,7 +168,7 @@ Usage: agent-box [OPTIONS] [--] [program args...]
   -E, --env-file PATH        File with settings for env. variables, one per
                              line, in the same forms as --env
   -r, --root                 Become root (UID=0) inside the sandbox
-      --env NAME[=VALUE]     Set another env. variable; just NAME passes
+  -e, --env NAME[=VALUE]     Set another env. variable; just NAME passes
                              through agent-box's own value, if it has one
       --pid-env NAME         Set env. variable NAME to the program's PID, as
                              seen in the sandbox, e.g. LISTEN_PID or
@@ -251,7 +251,7 @@ proc parseCommandLine(args: seq[string]): Options =
     case arg
     of "-E", "--env-file": result.envFile = value()
     of "-r", "--root": result.root = true
-    of "--env": result.envSettings.add value()
+    of "-e", "--env": result.envSettings.add value()
     of "--pid-env":
       let name = value()
       if not isValidEnvName(name): die("invalid environment variable name: " & name)
