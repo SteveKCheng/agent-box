@@ -170,6 +170,7 @@ proc parseManifestEntry(baseDir: string, fields: seq[string]): Op =
     elif consumeFlag(FlagName.symlink): 
       if fields.len < 3 or fields[1] == "": 
         reportError("symlink target and destination must be specified and non-empty")
+      consumedFields[1] = true
       Op(kind: opSymlink, target: fields[1], dest: consumeDest())
     else:
       reportError("manifest entry does not specify any operation")
