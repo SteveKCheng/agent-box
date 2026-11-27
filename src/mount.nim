@@ -60,16 +60,21 @@ proc `$*`(op: Op): string =
   of opMqueue: "mqueue " & op.dest
 
 proc createBindSource(op: Op): BindSource =
-  ## Clone the source tree into a detached mount, while the host's file
-  ## system is still visible. Read-only is applied to the whole tree at
-  ## once with mount_setattr(), unlike bwrap, which remounts each submount.
+  ## Open the source of the bind-mount, while the host's filesystem is still
+  ## visible.  The file descriptor is retained for mounting into the sandbox's
+  ## filesystem view.
+  ##
+  ## When op.children is false, the returned BindSource encapsulates a detached
+  ## bind-mount as returned by the system call open_tree.  When op.children is
+  ## true, the source (parent) directory is not mounted directly but its children
+  ## are; the parent directory is *not* opened as a bind-mount.
 
   var fd: cint
 
   if op.children:
     # Children cannot follow symlinks because they get opened after the original
-    # root filesystem has been pivoted away, so they might not resolve to the
-    # correct target.  To follow symlinks properly, we could open all of the 
+    # root filesystem has been pivoted away, so they might not resolve to their
+    # correct targets.  To follow symlinks properly, we could open all of the 
     # children before pivoting, but BindSource would need to keep a list of
     # all the children, and if there are many files in the directory, we may
     # run afoul of limits on the number of open file descriptors.
@@ -112,19 +117,25 @@ proc mountFs*(fstype, dest: string, flags: int, data = "") =
 proc bindSingleSourceToPath(srcFd: cint, srcPath, destPath: string, readOnly, devices: bool) =
   ## Bind one source to the given destination path (in the current mount namespace).
   ## 
-  ## The source must have been opened with open_tree.  What open_tree returned
-  ## must be passed into srcFd.  The string srcPath is used only for error reporting.
-  ## (The original path is from the original mount namespace, and is not accessible
-  ## by name, when this procedure gets called.)
+  ## srcFd must have be a detached bind-mount as returned by open_tree with
+  ## OPEN_TREE_CLONE. The string srcPath is used only for error reporting.
+  ## (The original path is from the original mount namespace, and is not 
+  ## accessible by name, when this procedure gets called.)
+  ## 
+  ## If the bind-mount is to be read-only, that attribute is applied to the whole 
+  ## tree at once with mount_setattr(), unlike bwrap, which remounts each submount.
 
   var st: Stat
   check(fstat(srcFd, st), fmt"fstat {srcPath}")
 
-  # Ensure parent directories created
+  # Ensure ancestor directories created
   createDir(destPath.parentDir)
 
-  # This procedure only reads a symbolic link if it had not been followed earlier
-  # from createBindSource, i.e. when op.noFollowSymlinks is true.
+  # This procedure only reads a symbolic link if it had not been followed by the
+  # kernel, through the system call open_tree or openat, i.e. this branch can
+  # only be activated when op.noFollowSymlinks is true.  In that case we are
+  # specifically not to bind-mount the source: we re-create the symlink in the
+  # sandbox's filesystem view and then abandon the detached bind-mount.
   if posix.S_ISLNK(st.st_mode):
     let symlinkTarget = readlinkat(srcFd, "")
     createSymlink(symlinkTarget, destPath)
@@ -187,7 +198,7 @@ proc applyOp*(op: var Op) =
         #
         # Note on why we need AT_RECURSIVE here:
         #   Typically the user would direct us to mount individual children in
-        #   in a directory with bind mounts.  But in a user namespace, mounts 
+        #   in a directory without bind mounts.  But in a user namespace, mounts 
         #   inherited from the host are locked, and the Linux kernel rejects a 
         #   non-recursive clone of a mount with locked children.  We would rather 
         #   that setting up the sandbox not fail in such cases.
