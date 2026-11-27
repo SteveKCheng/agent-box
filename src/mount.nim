@@ -59,13 +59,6 @@ proc `$*`(op: Op): string =
   of opDevpts: "devpts " & op.dest
   of opMqueue: "mqueue " & op.dest
 
-proc setMountAttr(fd: cint, readOnly, devices: bool, srcPath: string) =
-  var attr = MountAttr(attrSet: MOUNT_ATTR_NOSUID)
-  if readOnly: attr.attrSet = attr.attrSet or MOUNT_ATTR_RDONLY
-  if not devices: attr.attrSet = attr.attrSet or MOUNT_ATTR_NODEV
-  check(syscall(SYS_mount_setattr, fd, "".cstring, AT_EMPTY_PATH or AT_RECURSIVE,
-                addr attr, sizeof(attr)), "mount_setattr " & srcPath)
-
 proc createBindSource(op: Op): BindSource =
   ## Clone the source tree into a detached mount, while the host's file
   ## system is still visible. Read-only is applied to the whole tree at
@@ -86,9 +79,6 @@ proc createBindSource(op: Op): BindSource =
     raiseOSError(osLastError(), "open_tree " & op.src)
   defer: discard posix.close(fd)
 
-  if not op.children:
-    setMountAttr(fd, op.readOnly, op.devices, op.src)
-
   proc transferFd(): cint =
     let fdToTransfer = fd;
     fd = -1
@@ -106,7 +96,7 @@ proc mountFs*(fstype, dest: string, flags: int, data = "") =
               if data == "": nil else: data.cstring),
         "mount " & fstype & " on " & dest)
 
-proc bindSingleSourceToPath(srcFd: cint, srcPath: string, destPath: string) =
+proc bindSingleSourceToPath(srcFd: cint, srcPath, destPath: string, readOnly, devices: bool) =
   ## Bind one source to the given destination path (in the current mount namespace).
   ## 
   ## The source must have been opened with open_tree.  What open_tree returned
@@ -134,6 +124,13 @@ proc bindSingleSourceToPath(srcFd: cint, srcPath: string, destPath: string) =
     let emptyFileFd = check(posix.open(destPath.cstring, O_WRONLY or O_CREAT or O_CLOEXEC, 0o644),
                             fmt"create {destPath}")
     discard posix.close(emptyFileFd)
+
+  # Set attributes on bind-mount
+  var attr = MountAttr(attrSet: MOUNT_ATTR_NOSUID)
+  if readOnly: attr.attrSet = attr.attrSet or MOUNT_ATTR_RDONLY
+  if not devices: attr.attrSet = attr.attrSet or MOUNT_ATTR_NODEV
+  check(syscall(SYS_mount_setattr, srcFd, "".cstring, AT_EMPTY_PATH or AT_RECURSIVE,
+                addr attr, sizeof(attr)), "mount_setattr " & srcPath)
 
   # Move what was already opened by open_tree into the desired destination
   check(syscall(SYS_move_mount, srcFd, "".cstring, AT_FDCWD, destPath.cstring,
@@ -187,12 +184,11 @@ proc applyOp*(op: var Op) =
         if fileFd < 0: raiseOSError(osLastError(), fmt"open_tree {srcPath}")
         defer: discard posix.close(fileFd)
 
-        setMountAttr(fileFd, op.readOnly, op.devices, srcPath)
-        bindSingleSourceToPath(fileFd, srcPath, destPath)
+        bindSingleSourceToPath(fileFd, srcPath, destPath, op.readOnly, op.devices)
 
     # Bind the source directory/file/symlink itself
     else:
-      bindSingleSourceToPath(bindSource.fd, op.src, op.dest)
+      bindSingleSourceToPath(bindSource.fd, op.src, op.dest, op.readOnly, op.devices)
 
   of opDir:
     createDir(op.dest)
