@@ -57,7 +57,7 @@
 ## agent-box needs because `bwrap` can't configure the network namespace
 ## for a non-root sandbox user.
 
-import std/[os, posix, sequtils, strutils]
+import std/[cmdline, os, posix, sequtils, strutils]
 import ./linux
 import ./process
 import ./failure
@@ -291,7 +291,7 @@ proc realId(id: uint32, mapFile: string): uint32 =
     return uint32(parseUInt(fields[1]))
   id
 
-proc buildConfig(o: Options): Config =
+proc buildConfig(progName: string, o: Options): Config =
   var c: Config
   c.outerUid = geteuid()
   c.outerGid = getegid()
@@ -356,7 +356,7 @@ proc buildConfig(o: Options): Config =
 
     proc onError(line: int, column: int, msg: string) =
       inc errorCount
-      reportInputFileError("agent-box", manifestPath, line, column, msg)
+      reportInputFileError(progName, manifestPath, line, column, msg)
 
     let items = parseManifest(manifestPath, onError)
     c.ops.insert(items, pos = c.ops.len)
@@ -490,8 +490,13 @@ proc setUpSandbox(c: var Config) =
 # ------------------------------------------------------------- Main
 
 proc main() =
-  let o = parseCommandLine(commandLineParams())
-  var c = buildConfig(o)
+  # nim's cmdline.getAppFilename resolves symbolic links etc. which we do not want.
+  # We just want argv[0] from C, to report the name of the command as the user
+  # executed it.
+  let progName = cmdline.paramStr(0)
+
+  let o = parseCommandLine(cmdline.commandLineParams())
+  var c = buildConfig(progName, o)
 
   if o.dryRun:
     echo "host name: ", c.hostName, ", uid/gid: ", c.targetUid, "/", c.targetGid
