@@ -350,9 +350,19 @@ proc buildConfig(o: Options): Config =
   c.dir("/etc")
   c.rwBind(o.workspace, realHome, optional = false)
 
-  for manifestPath in o.manifests:
-    let items = parseManifestEntries(manifestPath)
+  var errorCount = 0
+  for inputFileId in low(o.manifests)..high(o.manifests):
+    let manifestPath = o.manifests[inputFileId]
+
+    proc onError(line: int, column: int, msg: string) =
+      inc errorCount
+      reportInputFileError("agent-box", manifestPath, line, column, msg)
+
+    let items = parseManifest(manifestPath, onError)
     c.ops.insert(items, pos = c.ops.len)
+  
+  if errorCount > 0:
+    cExit(2)
 
   for (src, dest) in o.roBinds: c.roBind(src, dest, optional = false)
   for (src, dest) in o.rwBinds: c.rwBind(src, dest, optional = false)

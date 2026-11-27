@@ -12,3 +12,23 @@ proc die*(msg: string) {.noreturn.} =
   stderr.writeLine("agent-box: " & msg)
   quit(1)
 
+proc reportInputFileError*(progName: string, path: string, line, column: int, msg: string) =
+  ## Report an error, to stderr, in an input file in the style of a compiler error message.
+  ## 
+  ## ‹progName›: ‹path›(‹line›,‹column›): error: ‹msg›
+  var s = progName
+  s.add(':')
+  s.add(' ')
+  s.add(path)
+  if line > 0:
+    s.add('(')
+    s.add($line)
+    if column > 0:
+      s.add(',')
+      s.add($column)
+    s.add(')')
+
+  s.add(": error: ")
+  s.add(msg)
+
+  stderr.writeLine(s)

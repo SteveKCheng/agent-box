@@ -2,7 +2,7 @@ import std/[os, strutils, strformat, parseutils]
 import ./mount
 
 type
-  ParseError* = object of CatchableError
+  ParseError = object of CatchableError
     column: int
 
 const Whitespace = { ' ', '\t' }
@@ -263,20 +263,19 @@ proc parseManifestEntry(baseDir: string, fields: seq[string]): Op =
 
   return op
 
-proc parseManifestEntries*(manifestPath: string): seq[Op] =
-  proc reportError(msg: string) {.noreturn.} =
-    raise (ref ParseError)(msg: msg)
+## A procedure that is invoked on errors encountered while parsing a manifest
+type ManifestErrorProc* = proc (line: int, column: int, msg: string)
 
-  var items: seq[Op]
+proc parseManifest*(manifestPath: string, onError: ManifestErrorProc): seq[Op] =
+  let baseDir = os.absolutePath(manifestPath).parentDir
+  var items = newSeq[Op]()
 
   for (row, line) in configLines2(manifestPath):
     try:
       let fields = splitWhitespaceSeparatedFields(line)
-      let baseDir = os.absolutePath(manifestPath).parentDir
-      let op = parseManifestEntry(baseDir, fields)
-      items.add op
+      items.add(parseManifestEntry(baseDir, fields))
 
     except ParseError as e:
-      stderr.writeLine(fmt"error parsing row {row}: {e.msg}")
+      onError(row, e.column, e.msg)
 
   return items
