@@ -46,11 +46,13 @@ proc `=wasMoved`(self: var BindSource) =
 proc `=copy`(self: var BindSource, src: BindSource) {.error.}
 proc `=dup`(src: BindSource): BindSource {.error.}
 
-proc `$*`(op: Op): string =
+proc `$`*(op: Op): string =
   case op.kind
   of opBind:
     (if op.devices: "dev-bind" elif op.readOnly: "ro-bind" else: "bind") &
-      (if op.optional: "-try " else: " ") & op.src & " " & op.dest
+      (if op.optional: "-try " else: " ") & op.src & " " & op.dest &
+      (if op.children: " children" else: "") & 
+      (if op.noFollowSymlink: " symlink" else: "")
   of opDir: "dir " & op.dest
   of opTmpfs: "tmpfs (mode " & op.mode.toOct(4) & ") " & op.dest
   of opSymlink: "symlink " & op.target & " " & op.dest
