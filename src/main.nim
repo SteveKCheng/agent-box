@@ -196,26 +196,25 @@ proc addBasicDev(c: var Config) =
 
 # ------------------------------------------------------------- Input files
 
-iterator configLines(path: string): string =
-  ## Non-empty lines, with whitespace trimmed, that aren't comments.
-  for raw in lines(path):
-    let line = raw.strip
-    if line.len > 0 and not line.startsWith('#'):
-      yield line
-
 proc isValidEnvName(s: string): bool =
   s.len > 0 and s[0] in IdentStartChars and s.allCharsInSet(IdentChars)
 
-proc addEnvSetting(env: var seq[EnvSetting], s: string) =
-  ## "NAME=VALUE", or just "NAME" to pass through our own value. If we
-  ## don't have one, the variable stays unset in the sandbox (rather than
+proc tryAddEnvSetting(env: var seq[EnvSetting], s: string): bool =
+  ## Parse an environment setting specified by the user.
+  ## 
+  ## The user input is of the form "NAME=VALUE", or just "NAME" to pass 
+  ## through the value inherited by the agent-box process.  If no value
+  ## exists, the variable stays unset in the sandbox (rather than
   ## set but empty), as with `docker run -e NAME`.
+  ## 
+  ## Returns true on success, false on parsing failure.
   let eq = s.find('=')
   let name = if eq < 0: s else: s[0 ..< eq]
   if not isValidEnvName(name):
-    die("invalid format for environment setting: " & s)
+    return false
   if eq >= 0: env.add (name, s[eq + 1 .. ^1])
   elif existsEnv(name): env.add (name, getEnv(name))
+  return true
 
 proc parseBindSpec(s: string): (string, string) =
   ## "SRC=DEST", or just "PATH" for the same path inside and outside.
@@ -264,7 +263,9 @@ the init itself.
 type Options = object
   envFile, hostName, workspace: string
   root, shareNet, generateEtcHosts, dryRun, noInit, noPidNs: bool
-  manifests, envSettings, pidEnv: seq[string]
+  manifests: seq[string]
+  envSettings: seq[EnvSetting]
+  pidEnv: seq[string]
   stopTimeout: float
   roBinds, rwBinds: seq[(string, string)]
   command: seq[string]
@@ -324,7 +325,10 @@ proc parseCommandLine(progName: string, args: seq[string], showUsage: out bool):
     case arg
     of "-E", "--env-file": result.envFile = value()
     of "-r", "--root": result.root = true
-    of "-e", "--env": result.envSettings.add value()
+    of "-e", "--env": 
+      let setting = value()
+      if not result.envSettings.tryAddEnvSetting(setting):
+        reportError("invalid environment variable setting", setting)
     of "--pid-env":
       let name = value()
       if isValidEnvName(name): result.pidEnv.add name
@@ -393,7 +397,7 @@ type UnixUserInfo = object
   shell: string    ## preferred log-in shell
   name: string     ## Unix name of the user
 
-proc buildEnvironmentConfig(o: Options, userInfo: out UnixUserInfo): seq[EnvSetting] =
+proc buildEnvironmentConfig(progName: string, o: Options, userInfo: out UnixUserInfo): seq[EnvSetting] =
   ## Parse environment settings from command line and files.
   ##
   ## Except for a few special environment variables, 
@@ -417,8 +421,12 @@ proc buildEnvironmentConfig(o: Options, userInfo: out UnixUserInfo): seq[EnvSett
   env.add ("TERM", getEnv("TERM"))
 
   if o.envFile != "":
-    for line in configLines(o.envFile): env.addEnvSetting(line)
-  for s in o.envSettings: env.addEnvSetting(s)
+    for (row, line) in configLines2(o.envFile): 
+      if not env.tryAddEnvSetting(line):
+        reportInputFileError(progName, o.envFile, row, 0, "invalid environment variable setting")
+
+  # Environment settings from command-line options override those in files
+  env.add o.envSettings
 
   userInfo = default(UnixUserInfo)
   for entry in env:
@@ -488,7 +496,7 @@ proc buildConfig(progName: string, o: Options): Config =
     c.targetUid = realUid; c.targetGid = realGid
 
   var userInfo: UnixUserInfo
-  c.env = buildEnvironmentConfig(o, userInfo)
+  c.env = buildEnvironmentConfig(progName, o, userInfo)
   finalizeUnixUserInfo(realUid, userInfo, c.env)
 
   # Default host name if not set by the user

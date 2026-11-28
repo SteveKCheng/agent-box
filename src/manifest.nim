@@ -72,7 +72,7 @@ proc splitWhitespaceSeparatedFields(line: string): seq[string] =
   commitField()
   return fields
 
-iterator configLines2(path: string): tuple[row: int, line: string] =
+iterator configLines2*(path: string): tuple[row: int, line: string] =
   ## Non-empty lines, with whitespace trimmed, that aren't comments.
   var row = 0
   for rawLine in lines(path):
