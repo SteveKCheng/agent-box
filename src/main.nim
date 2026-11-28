@@ -208,10 +208,12 @@ type Options = object
   roBinds, rwBinds: seq[(string, string)]
   command: seq[string]
 
-proc parseCommandLine(progName: string, args: seq[string]): Options =
+proc parseCommandLine(progName: string, args: seq[string], showUsage: out bool): Options =
   ## Parse command-line arguments into a new instance `Options`.
   result.workspace = "/var/sandboxes/default-workspace"
   result.stopTimeout = 5
+
+  showUsage = false
 
   var errorCount = 0
   var i = 0
@@ -280,7 +282,7 @@ proc parseCommandLine(progName: string, args: seq[string]): Options =
     of "--no-init": result.noInit = true
     of "--no-pid-ns": result.noPidNs = true
     of "-d", "--dry-run": result.dryRun = true
-    of "--help": stdout.write(usage); quit(0)
+    of "--help": showUsage = true
     else: 
       reportError("unknown option", arg)
 
@@ -288,7 +290,7 @@ proc parseCommandLine(progName: string, args: seq[string]): Options =
       reportError("option does not accept an argument", arg)
 
   if errorCount > 0:
-    raiseProgramError(ExitCode.wrongCommandLine, "not proceeding because of errors in command-line arguments")
+    raiseProgramError(ExitCode.wrongCommandLine, "not proceeding because of errors on command line; see --help")
 
 # ------------------------------------------------------------- Building the plan
 #
@@ -514,7 +516,12 @@ proc setUpSandbox(c: var Config) =
 
 proc main(progName: string, args: seq[string]) =
 
-  let o = parseCommandLine(progName, args)
+  var showUsage: bool
+  let o = parseCommandLine(progName, args, showUsage)
+  if showUsage:
+    stdout.write(usage)
+    return
+
   var c = buildConfig(progName, o)
 
   if o.dryRun:
