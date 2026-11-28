@@ -134,8 +134,9 @@ proc addBasicDev(c: var Config) =
 
   # Conventional symlinks for the standard file descriptors
   c.symlink("/proc/self/fd", "/dev/fd")
-  for i, path in ["/dev/stdin", "/dev/stdout", "/dev/stderr"]:
-    c.symlink("/proc/self/fd/" & $i, path)
+  let stdFdPaths = ["/dev/stdin", "/dev/stdout", "/dev/stderr"]
+  for fd, path in stdFdPaths:
+    c.symlink("/proc/self/fd/" & $fd, path)
 
   # /dev/console is not the host's /dev/console.  It just points to the initial TTY,
   # if the sandbox is being started from an interactive terminal.  
@@ -159,9 +160,29 @@ proc addBasicDev(c: var Config) =
   #
   #  - https://sourceware.org/pipermail/glibc-bugs/2017-October/039178.html.
   #  - https://github.com/containers/bubblewrap/blob/10041dc38b56305317862a0f69d61f8f2113f774/bubblewrap.c#L1488
-  if isatty(0) != 0:
-    c.ops.add Op(kind: opBind, src: $ttyname(0), dest: "/dev/console", devices: true)
+  #
+  # bwrap only maps stdout as the terminal device.  But stdin, stdout, stderr
+  # can all be redirected, so we map the others too.
 
+  if isatty(1) != 0:
+    c.ops.add Op(kind: opBind, src: $ttyname(1), dest: "/dev/console", devices: true)
+
+  if isatty(0) != 0 or isatty(1) != 0 or isatty(2) != 0:
+    # Gather (dev_t, ino_t) for stdin/stdout/stderr
+    var nodeInfo: array[0..2, (Dev, Ino)]
+    for fd in 0..2:
+      var st: Stat
+      check(fstat(fd.cint, st), "fstat", path=stdFdPaths[fd])
+      nodeInfo[fd] = (st.st_dev, st.st_ino)
+
+    # If FDs do not all point to the same place, bind separate paths for stdin/stderr
+    # (if applicable), to make ttyname(3) inside the sandbox work on them.
+    proc tryBindTtyDevice(c: var Config, fd: int) =
+      if nodeInfo[fd] != nodeInfo[1] and isatty(fd.cint) != 0:
+        c.ops.add Op(kind: opBind, src: $ttyname(fd.cint), dest: "/dev/tty" & $fd, devices: true)
+    tryBindTtyDevice(c, 0)
+    if nodeInfo[0] != nodeInfo[2]: tryBindTtyDevice(c, 2)
+    
   c.ops.add Op(kind: opMqueue, dest: "/dev/mqueue")
 
 # ------------------------------------------------------------- Input files
