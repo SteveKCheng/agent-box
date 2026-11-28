@@ -19,7 +19,7 @@ all_cases=(
   "test-signals.sh kill"
   "test-pid1.sh mixed"
   "test-pid1.sh control-group"
-  "test-tty.py"
+  "test-tty.sh"
 )
 case_timeout=120
 
@@ -42,10 +42,7 @@ passed=0; failed=()
 for c in "${cases[@]}"; do
   read -ra argv <<< "$c"
   log="logs/${c// /_}.log"
-  case ${argv[0]} in
-    *.py) cmd=(python3 -I "./${argv[0]}" "${argv[@]:1}") ;;
-    *)    cmd=("./${argv[0]}" "${argv[@]:1}") ;;
-  esac
+  cmd=("./${argv[0]}" "${argv[@]:1}")
   printf '%-30s ' "$c"
   start=$(date +%s.%N)
   timeout --kill-after=5 $case_timeout "${cmd[@]}" > "$log" 2>&1 < /dev/null
