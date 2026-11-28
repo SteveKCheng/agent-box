@@ -411,9 +411,9 @@ proc buildConfig(progName: string, o: Options): Config =
 
 proc writeProcFile(path, data: string) =
   ## One write(2), as /proc/PID/uid_map etc. require.
-  let fd = check(posix.open(path.cstring, O_WRONLY), "open " & path)
+  let fd = check(posix.open(path.cstring, O_WRONLY), "open", path=path)
   defer: discard posix.close(fd)
-  check(posix.write(fd, data.cstring, data.len), "write " & path)
+  check(posix.write(fd, data.cstring, data.len), "write", path=path)
 
 proc mapIds(insideUid, outsideUid: Uid, insideGid, outsideGid: Gid) =
   writeProcFile("/proc/self/setgroups", "deny")
@@ -425,9 +425,9 @@ proc bringUpLoopback() =
   defer: discard posix.close(SocketHandle(s))
   var ifr: IfReq
   ifr.name[0] = 'l'; ifr.name[1] = 'o'
-  check(linux.ioctl(s, SIOCGIFFLAGS, addr ifr), "SIOCGIFFLAGS lo")
+  check(linux.ioctl(s, SIOCGIFFLAGS, addr ifr), "ioctl", "SIOCGIFFLAGS lo")
   ifr.flags = ifr.flags or IFF_UP
-  check(linux.ioctl(s, SIOCSIFFLAGS, addr ifr), "SIOCSIFFLAGS lo")
+  check(linux.ioctl(s, SIOCSIFFLAGS, addr ifr), "ioctl", "SIOCSIFFLAGS lo")
 
 proc setUpSandbox(c: var Config) =
   # In ns1, become root
@@ -443,7 +443,7 @@ proc setUpSandbox(c: var Config) =
     writeProcFile("/proc/sys/net/ipv4/ping_group_range", "0 0")
 
   # Don't propagate our mounts back to the host
-  check(mount(nil, "/", nil, MS_SLAVE or MS_REC, nil), "make / a slave mount")
+  check(mount(nil, "/", nil, MS_SLAVE or MS_REC, nil), "mount", "turning / into a slave mount")
 
   var errorCount = 0
   for op in c.ops.mitems:
@@ -468,15 +468,15 @@ proc setUpSandbox(c: var Config) =
 
   # proc can only be mounted while a fully visible proc is still there,
   # so the old root goes away only now
-  check(umount2("/.oldroot", MNT_DETACH), "unmount old root")
+  check(umount2("/.oldroot", MNT_DETACH), "umount2", "unmount old root")
   removeDir("/.oldroot")
   check(mount(nil, "/", nil, MS_REMOUNT or MS_BIND or MS_RDONLY or MS_NOSUID or MS_NODEV,
-              nil), "remount / read-only")
+              nil), "mount", "re-mounting / as read-only")
 
   # ns2: the target user, with all mounts locked (see the top of this file)
-  check(unshare(CLONE_NEWUSER or CLONE_NEWNS), "unshare ns2")
+  check(unshare(CLONE_NEWUSER or CLONE_NEWNS), "unshare", "ns2")
   mapIds(c.targetUid, 0, c.targetGid, 0)
-  check(prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), "PR_SET_NO_NEW_PRIVS")
+  check(prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), "prctl", "PR_SET_NO_NEW_PRIVS")
 
   # Landlock scoping (Linux 6.12+): the sandbox can't signal processes
   # outside it, or connect to their abstract Unix sockets. (ptrace outside

@@ -39,9 +39,10 @@ proc dropInherited*(keep: openArray[cint] = []) =
   ## once we exit. As in specchio: standard input and output go to
   ## /dev/null, standard error stays for messages, and everything above
   ## it is closed, except `keep`.
-  let null = check(posix.open("/dev/null", O_RDWR or O_CLOEXEC), "open /dev/null")
+  let null = check(posix.open("/dev/null", O_RDWR or O_CLOEXEC), 
+                   "open", "dropping stdin/stdout", path="/dev/null")
   for fd in [0.cint, 1]:
-    check(dup2(null, fd), "dup2 /dev/null")
+    check(dup2(null, fd), "dup2", path="/dev/null")
   if null > 2: discard posix.close(null)
 
   # close_range() over the gaps between the descriptors we keep

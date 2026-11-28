@@ -127,7 +127,7 @@ proc mountFs*(fstype, dest: string, flags: int, data = "") =
   createDir(dest)
   check(mount(fstype.cstring, dest.cstring, fstype.cstring, culong(flags),
               if data == "": nil else: data.cstring),
-        "mount " & fstype & " on " & dest)
+        "mount", fstype, path=dest)
 
 proc bindSingleSourceToPath(srcFd: cint, srcPath, destPath: string, readOnly, devices: bool) =
   ## Bind one source to the given destination path (in the current mount namespace).
@@ -141,7 +141,7 @@ proc bindSingleSourceToPath(srcFd: cint, srcPath, destPath: string, readOnly, de
   ## tree at once with mount_setattr(), unlike bwrap, which remounts each submount.
 
   var st: Stat
-  check(fstat(srcFd, st), fmt"fstat {srcPath}")
+  check(fstat(srcFd, st), "fstat", path=srcPath)
 
   # Ensure ancestor directories created
   createDir(destPath.parentDir)
@@ -161,7 +161,7 @@ proc bindSingleSourceToPath(srcFd: cint, srcPath, destPath: string, readOnly, de
     createDir(destPath)
   elif not fileExists(destPath):
     let emptyFileFd = check(posix.open(destPath.cstring, O_WRONLY or O_CREAT or O_CLOEXEC, 0o644),
-                            fmt"create {destPath}")
+                            "open", "creating mount point", path=destPath)
     discard posix.close(emptyFileFd)
 
   # Set attributes on bind-mount
@@ -169,11 +169,11 @@ proc bindSingleSourceToPath(srcFd: cint, srcPath, destPath: string, readOnly, de
   if readOnly: attr.attrSet = attr.attrSet or MOUNT_ATTR_RDONLY
   if not devices: attr.attrSet = attr.attrSet or MOUNT_ATTR_NODEV
   check(syscall(SYS_mount_setattr, srcFd, "".cstring, AT_EMPTY_PATH or AT_RECURSIVE,
-                addr attr, sizeof(attr)), "mount_setattr " & srcPath)
+                addr attr, sizeof(attr)), "mount_setattr", path=srcPath)
 
   # Move what was already opened by open_tree into the desired destination
   check(syscall(SYS_move_mount, srcFd, "".cstring, AT_FDCWD, destPath.cstring,
-                MOVE_MOUNT_F_EMPTY_PATH), "move_mount " & destPath)
+                MOVE_MOUNT_F_EMPTY_PATH), "move_mount", path=destPath)
 
 proc applyOp*(op: var Op) =
   case op.kind
@@ -187,7 +187,7 @@ proc applyOp*(op: var Op) =
       # Re-open the O_PATH-restricted fd to the source path without O_PATH,
       # so entries can be read with readdir
       let dirFd = check(openat(bindSource.fd, ".".cstring, O_RDONLY or O_DIRECTORY or O_CLOEXEC), 
-                        fmt"openat {op.src}")
+                        "openat", path=op.src)
       let dir = fdopendir(dirFd)
       if dir == nil:
         defer: discard posix.close(dirFd)    # defer to ensure last error code is not polluted
@@ -243,7 +243,7 @@ proc applyOp*(op: var Op) =
   of opFile:
     createDir(op.dest.parentDir)
     writeFile(op.dest, op.content)
-    check(chmod(op.dest.cstring, Mode(op.fileMode)), "chmod " & op.dest)
+    check(chmod(op.dest.cstring, Mode(op.fileMode)), "chmod", path=op.dest)
 
   of opProc:
     mountFs("proc", op.dest, MS_NOSUID or MS_NODEV or MS_NOEXEC)
