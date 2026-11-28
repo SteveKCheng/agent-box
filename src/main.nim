@@ -124,15 +124,44 @@ proc addBasicDev(c: var Config) =
   ## See: https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap10.html
 
   c.dir("/dev")
-  for node in ["null", "zero", "full", "random", "urandom", "tty"]:
-    c.devBind("/dev/" & node, optional = false)
+  
+  for node in ["/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty"]:
+    c.devBind(node, optional = false)
+
+  # Enable sandboxed programs to create pseudo-terminals
   c.ops.add Op(kind: opDevpts, dest: "/dev/pts")
   c.symlink("pts/ptmx", "/dev/ptmx")
+
+  # Conventional symlinks for the standard file descriptors
   c.symlink("/proc/self/fd", "/dev/fd")
-  for i, name in ["stdin", "stdout", "stderr"]:
-    c.symlink("/proc/self/fd/" & $i, "/dev/" & name)
+  for i, path in ["/dev/stdin", "/dev/stdout", "/dev/stderr"]:
+    c.symlink("/proc/self/fd/" & $i, path)
+
+  # /dev/console is not the host's /dev/console.  It just points to the initial TTY,
+  # if the sandbox is being started from an interactive terminal.  
+  #
+  # This device has two main purposes in a sandbox:
+  #
+  #  - ‘init’ (PID 1) processes might write status output to /dev/console 
+  #    instead of polluting their child processes' stdout and stderr.
+  #  - The C library function ttyname(3), which returns the path to a TTY device, 
+  #    typically needs it.  Here is what goes on in the GNU C library:
+  #    - The C library reads /proc/self/fd/N where N is the file descriptor being queried.
+  #    - The initial TTY was created outside the sandbox, so its dev_t / ino_t does not 
+  #      match anything inside the sandbox's /dev/pts.
+  #    - The C library falls back to scanning /dev for a matching device node.
+  #    - /dev/console has exactly the device node that matches.
+  #    - Note that /dev/tty will not match since it is a separate device node
+  #      from the kernel.
+  # 
+  # The above has been paraphrased from what Google Gemini said about this issue.
+  # For more details:
+  #
+  #  - https://sourceware.org/pipermail/glibc-bugs/2017-October/039178.html.
+  #  - https://github.com/containers/bubblewrap/blob/10041dc38b56305317862a0f69d61f8f2113f774/bubblewrap.c#L1488
   if isatty(0) != 0:
     c.ops.add Op(kind: opBind, src: $ttyname(0), dest: "/dev/console", devices: true)
+
   c.ops.add Op(kind: opMqueue, dest: "/dev/mqueue")
 
 # ------------------------------------------------------------- Input files
