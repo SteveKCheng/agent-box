@@ -499,13 +499,9 @@ proc setUpSandbox(c: var Config) =
 
 # ------------------------------------------------------------- Main
 
-proc main() =
-  # nim's cmdline.getAppFilename resolves symbolic links etc. which we do not want.
-  # We just want argv[0] from C, to report the name of the command as the user
-  # executed it.
-  let progName = cmdline.paramStr(0)
+proc main(progName: string, args: seq[string]) =
 
-  let o = parseCommandLine(cmdline.commandLineParams())
+  let o = parseCommandLine(args)
   var c = buildConfig(progName, o)
 
   if o.dryRun:
@@ -534,7 +530,7 @@ proc main() =
       if c.useInit: runInit(c.command, c.pidEnv, c.stopTimeout, waitSet, origMask)
       execCommand(c.command, c.pidEnv)
     except CatchableError as e:
-      die(e.msg)
+      exitOnCatchableError(progName, e)
 
   # The child finds out whether we died before its PDEATHSIG was set
   # by reading from this pipe: EOF means we're gone.
@@ -558,12 +554,19 @@ proc main() =
       check(sigprocmask(SIG_SETMASK, origMask, unused), "sigprocmask")
       execCommand(c.command, c.pidEnv)
     except CatchableError as e:
-      stderr.writeLine("agent-box: " & e.msg)
-    exitnow(127)
+      exitOnCatchableError(progName, e)
 
   # Parent: the monitor. It keeps the pipe's write end open: the child
   # sees EOF on the read end only once we're gone.
   dropInherited([deathPipe[1]])
   cExit(supervise(pid, waitSet, asInit = false))
 
-main()
+# nim's cmdline.getAppFilename resolves symbolic links etc. which we do not want.
+# We just want argv[0] from C, to report the name of the command as the user
+# executed it.
+let progName = cmdline.paramStr(0)
+
+try:
+  main(progName, cmdline.commandLineParams())
+except CatchableError as e:
+  exitOnCatchableError(progName, e)

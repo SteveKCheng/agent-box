@@ -71,6 +71,7 @@ type ExitCode* = enum
   wrongCommandLine = 1,       ## Something wrong with the command-line arguments
   manifestError = 2,          ## Problem with parsing manifest files
   mountError = 3,             ## Problem with setting up the mount/filesystem namespace
+  unspecifiedError = 4        ## Some error that has not been categorized
 
 ## Generic error to quit the agent-box program after other errors have been
 ## detected (and handled).
@@ -85,3 +86,21 @@ proc die*(msg: string) {.noreturn.} =
   stderr.writeLine("agent-box: " & msg)
   quit(1)
 
+## Final exception handler that prints the error message and exits the process.
+proc exitOnCatchableError*(progName: string, exception: ref CatchableError) {.noreturn.} =
+  var exitCode = ExitCode.unspecifiedError
+
+  if exception of SandboxError:
+    reportSandboxError(progName, (ref SandboxError)(exception)[])
+
+  else:
+    var s = progName
+    s.add(':')
+    s.add(' ')
+    s.add(exception.msg)
+    stderr.writeLine(s)
+
+    if exception of ProgramError:
+      exitCode = (ref ProgramError)(exception).exitCode
+
+  cExit(exitCode.int.cint)
