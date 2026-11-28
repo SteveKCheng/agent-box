@@ -85,8 +85,23 @@ proc readlinkat_raw(dirfd: cint, pathname, buf: cstring, bufsiz: int): cint {.im
 const maxSymlinkLen = 1024
 proc readlinkat*(dirfd: cint, pathname: string, target: out string): cint =
   target = newString(maxSymlinkLen)
-  let len = readlinkat_raw(dirfd, pathname.cstring, cast[cstring](target.beginStore(target.len)), target.len)
+  var len = readlinkat_raw(dirfd, pathname.cstring, cast[cstring](target.beginStore(target.len)), target.len)
   target.endStore()
+
+  # readlinkat silently truncates a target that is too long.  It does not
+  # null-terminate the string, which Nim 2, requires of its `string`'s
+  # contents, but, fortunately, string.setLen will do that for us.  See:
+  # https://github.com/nim-lang/Nim/blob/ba8bda074a9383e6c5f60b93f787765b035d36e7/lib/system/sysstr.nim#L246
+  #
+  # We do not bother resizing the buffer and retrying on truncation, since 
+  # maxSymlinkLen is already pretty large.
+  if len == 0 or len >= maxSymlinkLen:
+    # ENAMETOOLONG is the error from symlink(2) if the target is too long.
+    # Also, symlink(2) fails with ENOENT if the target is empty,
+    # but it is unclear if readlinkat does the same thing.  Be defensive.
+    errno = (if len == 0: ENOENT else: ENAMETOOLONG)
+    len = -1
+
   target.setLen(if len < 0: 0 else: len)
   return len
 
