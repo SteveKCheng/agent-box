@@ -92,17 +92,19 @@ check "bind inside an earlier tmpfs" "$tree_ls" "$(run $m '/bin/ls /t/tmp/inner'
 
 echo "=== errors.paths"
 m=errors.paths
-err_out=$(run $m 'echo ran; [ -d /t/valid ] && echo valid bound')
-check "faulty entries reported" \
-"error parsing row 2: source path must be specified and non-empty
-error parsing row 3: manifest entry does not specify any operation
-error parsing row 4: rw conflicts with other flags
-error parsing row 5: ro specified more than once
-error parsing row 6: manifest entry has unrecognized extra fields
-error parsing row 7: end of line encountered in the middle of a quoted string
-error parsing row 8: try conflicts with other flags
-error parsing row 9: unknown flag chidren" \
-      "$(grep '^error' <<< "$err_out")"
-check "valid entries still applied" $'ran\nvalid bound' "$(grep -v '^error' <<< "$err_out")"
+err_out=$(run $m 'echo ran') && rc=0 || rc=$?
+m=manifests/$m
+check "faulty entries reported, and the sandbox not started" \
+"../agent-box: $m(2): malformed input: source path must be specified and non-empty
+../agent-box: $m(3): malformed input: unrecognized flag or operation 'bogus'
+../agent-box: $m(4): malformed input: rw conflicts with other flags
+../agent-box: $m(5): malformed input: ro specified more than once
+../agent-box: $m(6): malformed input: manifest entry has unrecognized extra fields
+../agent-box: $m(7,27): malformed input: end of line encountered in the middle of a quoted string
+../agent-box: $m(8): malformed input: try conflicts with other flags
+../agent-box: $m(9): malformed input: unrecognized flag or operation 'chidren'
+../agent-box: stopping after above errors in the input manifests" \
+      "$err_out"
+check "exit status" 2 "$rc"
 
 finish

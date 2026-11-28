@@ -7,5 +7,6 @@ ro ../scratch/tree /t/x extra
 ro "../scratch/unterminated
 tmpfs,try /t/x
 ro,chidren ../scratch/tree /t/typo
-# A valid line after the faulty ones
+# A valid line after the faulty ones: not applied either, as the sandbox
+# doesn't start
 ro ../scratch/tree /t/valid
