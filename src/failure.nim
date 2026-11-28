@@ -3,19 +3,10 @@ import std/os
 proc cExit*(code: cint) {.importc: "exit", header: "<stdlib.h>", noreturn.}
   ## Nim's quit() saturates exit codes to 0..127 on POSIX (130 becomes 127)
 
-proc check*[T: SomeInteger](r: T, what: string): T {.discardable.} =
-  ## Raise OSError (with the errno message) if a system call failed.
-  if r < 0: raiseOSError(osLastError(), what)
-  r
-
-proc die*(msg: string) {.noreturn.} =
-  stderr.writeLine("agent-box: " & msg)
-  quit(1)
-
 proc reportInputFileError*(progName: string, path: string, line, column: int, msg: string) =
   ## Report an error, to stderr, in an input file in the style of a compiler error message.
   ## 
-  ## ‹progName›: ‹path›(‹line›,‹column›): error: ‹msg›
+  ## ‹progName›: ‹path›(‹line›,‹column›): malformed input: ‹msg›
   var s = progName
   s.add(':')
   s.add(' ')
@@ -28,7 +19,69 @@ proc reportInputFileError*(progName: string, path: string, line, column: int, ms
       s.add($column)
     s.add(')')
 
-  s.add(": error: ")
+  s.add(": malformed input: ")
   s.add(msg)
 
   stderr.writeLine(s)
+
+## agent-box's own exception for OS-level errors, to attach contextual information
+## to report to the user.
+type SandboxError* = object of CatchableError
+  errorCode: OSErrorCode      ## error code reported from kernel / libc
+  operation: string           ## name of the function that failed
+  note: string                ## any additional information about the operation
+  path: string                ## the relevant path that the operation failed on
+
+## Raises SandboxError, with the last POSIX error code, plus contextual
+## information supplied as arguments.
+proc raiseSandboxError*(operation: string, note = "", path = "") {.noreturn.} =
+  let errorCode = os.osLastError()
+  raise (ref SandboxError)(errorCode: errorCode,
+                           msg: os.osErrorMsg(errorCode),
+                           operation: operation,
+                           note: note,
+                           path: path)
+
+proc reportSandboxError*(progName: string, error: SandboxError) =
+  var s = progName
+  s.add(": -: error: ")
+  s.add(error.msg)
+  if error.note.len != 0:
+    s.add(':')
+    s.add(' ')
+    s.add(error.note)
+  if error.path.len != 0:
+    s.add(':')
+    s.add(' ')
+    s.add(error.path)
+
+  stderr.writeLine(s)
+
+proc check*[T: SomeInteger](r: T, operation: string, note = "", path = ""): T {.discardable.} =
+  ## Raise SandboxError if a system call failed.
+  if r < 0:
+    raiseSandboxError(operation, note, path)
+  return r
+
+## Enumerates the exit codes of agent-box.
+## 
+## The exit code of agent-box is a public contract with the user, so we should list
+## them formally.
+type ExitCode* = enum 
+  wrongCommandLine = 1,       ## Something wrong with the command-line arguments
+  manifestError = 2,          ## Problem with parsing manifest files
+  mountError = 3,             ## Problem with setting up the mount/filesystem namespace
+
+## Generic error to quit the agent-box program after other errors have been
+## detected (and handled).
+type ProgramError* = object of CatchableError
+  exitCode: ExitCode
+
+## Raises ProgramError with the specified ExitCode.
+proc raiseProgramError*(exitCode: ExitCode, msg: string) {.noreturn.} =
+  raise (ref ProgramError)(exitCode: exitCode, msg: msg)
+
+proc die*(msg: string) {.noreturn.} =
+  stderr.writeLine("agent-box: " & msg)
+  quit(1)
+

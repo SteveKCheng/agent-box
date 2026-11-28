@@ -69,6 +69,7 @@ import ./manifest
 ## Some members are duplicated from [Config], and get their values copied.
 ## The internal configuration is semantically separate from the front-end options.
 type Config = object
+    progName: string
     ops: seq[Op]
     env: seq[(string, string)]
     command: seq[string]          # arguments vector to program to exec
@@ -293,6 +294,8 @@ proc realId(id: uint32, mapFile: string): uint32 =
 
 proc buildConfig(progName: string, o: Options): Config =
   var c: Config
+  c.progName = progName
+
   c.outerUid = geteuid()
   c.outerGid = getegid()
   c.shareNet = o.shareNet
@@ -362,7 +365,7 @@ proc buildConfig(progName: string, o: Options): Config =
     c.ops.insert(items, pos = c.ops.len)
   
   if errorCount > 0:
-    cExit(2)
+    raiseProgramError(ExitCode.manifestError, "stopping after encountering errors in the input manifests")
 
   for (src, dest) in o.roBinds: c.roBind(src, dest, optional = false)
   for (src, dest) in o.rwBinds: c.rwBind(src, dest, optional = false)
@@ -442,8 +445,15 @@ proc setUpSandbox(c: var Config) =
   # Don't propagate our mounts back to the host
   check(mount(nil, "/", nil, MS_SLAVE or MS_REC, nil), "make / a slave mount")
 
+  var errorCount = 0
   for op in c.ops.mitems:
-    if op.kind == opBind: op.openBindSource()
+    try:
+      if op.kind == opBind: op.openBindSource()
+    except SandboxError as e:
+      inc errorCount
+      reportSandboxError(c.progName, e[])
+  if errorCount > 0:
+    raiseProgramError(ExitCode.mountError, "stopping after encountering errors in setting up filesystem")
 
   # New root on a tmpfs. We put it over /tmp, which hides the host's /tmp,
   # but bind sources have already been opened above.

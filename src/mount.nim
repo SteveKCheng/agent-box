@@ -48,6 +48,7 @@ const
 
 func `$`*(perm: UnixPerm): string = perm.uint16.int.toOct(4)
 
+
 # Resource management for BindSource
 proc `=destroy`(self: var BindSource) =
   if self.fd >= 0:
@@ -103,7 +104,7 @@ proc createBindSource(op: Op): BindSource =
     # being a directory without having to call fstat on it.
     fd = openat(AT_FDCWD, op.src.cstring, O_PATH or O_DIRECTORY or O_CLOEXEC)
     if fd < 0 and errno == ENOTDIR:
-      raiseOSError(osLastError(), fmt"{op.src} must be a directory to bind-mount its children")
+      raiseSandboxError("openat", "bind source must be a directory to mount its children", path=op.src)
 
   else:
     let flags = OPEN_TREE_CLONE or OPEN_TREE_CLOEXEC or AT_RECURSIVE or
@@ -112,8 +113,8 @@ proc createBindSource(op: Op): BindSource =
   
   if fd < 0:
     if op.optional and errno == ENOENT: return BindSource(fd: -1)
-    raiseOSError(osLastError(), 
-      if op.children: fmt"openat {op.src}" else: fmt"open_tree {op.src}")
+    let operation = if op.children: "openat" else: "open_tree"
+    raiseSandboxError(operation, path=op.src)
 
   return BindSource(fd: fd)
 
@@ -188,10 +189,9 @@ proc applyOp*(op: var Op) =
       let dirFd = check(openat(bindSource.fd, ".".cstring, O_RDONLY or O_DIRECTORY or O_CLOEXEC), 
                         fmt"openat {op.src}")
       let dir = fdopendir(dirFd)
-      if dir == nil: 
-        let error = osLastError()
-        discard posix.close(dirFd)
-        raiseOSError(error, fmt"could not open directory {op.src} for reading")
+      if dir == nil:
+        defer: discard posix.close(dirFd)    # defer to ensure last error code is not polluted
+        raiseSandboxError("fdopendir", "could not open bind source to list its children", path=op.src)
       defer: discard posix.closedir(dir)     # successful fdopendir takes ownership of dirFd
 
       # Loop over immediate directory entries except "." and ".."
@@ -199,9 +199,8 @@ proc applyOp*(op: var Op) =
         resetErrno()
         var dirEntry = readdir(dir)
         if dirEntry == nil: 
-          let error = osLastError()
-          if error == OSErrorCode(0): break
-          raiseOSError(error, fmt"failed to read an entry in the open directory {op.src}")
+          if errno == 0: break
+          raiseSandboxError("readdir", "could not read the next child entry of the bind source", path=op.src)
 
         let fileName = cast[cstring](addr dirEntry.d_name)
         if fileName == "." or fileName == "..": continue
@@ -219,7 +218,8 @@ proc applyOp*(op: var Op) =
         let fileFd = cint(syscall(SYS_open_tree, dirFd, fileName, 
                                   OPEN_TREE_CLONE or OPEN_TREE_CLOEXEC or 
                                   AT_RECURSIVE or AT_SYMLINK_NOFOLLOW))
-        if fileFd < 0: raiseOSError(osLastError(), fmt"open_tree {srcPath}")
+        if fileFd < 0: 
+          raiseSandboxError("open_tree", "opening a child entry as the bind source", path=srcPath)
         defer: discard posix.close(fileFd)
 
         bindSingleSourceToPath(fileFd, srcPath, destPath, op.readOnly, op.devices)
