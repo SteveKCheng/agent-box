@@ -208,12 +208,18 @@ type Options = object
   roBinds, rwBinds: seq[(string, string)]
   command: seq[string]
 
-proc parseCommandLine(args: seq[string]): Options =
+proc parseCommandLine(progName: string, args: seq[string]): Options =
   ## Parse command-line arguments into a new instance `Options`.
   result.workspace = "/var/sandboxes/default-workspace"
   result.stopTimeout = 5
 
+  var errorCount = 0
   var i = 0
+
+  proc reportError(msg, arg: string) =
+    inc errorCount
+    reportCommandLineError(progName, i - 1, msg, arg)
+
   while i < args.len:
     var arg = args[i]
     inc i
@@ -245,9 +251,12 @@ proc parseCommandLine(args: seq[string]): Options =
     proc value(): string =
       hasConsumedValue = true
       if hasInlineValue: return inlineValue
-      if i >= args.len: die("option " & arg & " requires a value, which is missing")
-      inc i
-      args[i - 1]
+      if i >= args.len: 
+        reportError("option requires an argument, but is missing", arg)
+        return ""
+      else:
+        inc i
+        return args[i - 1]
 
     case arg
     of "-E", "--env-file": result.envFile = value()
@@ -255,8 +264,8 @@ proc parseCommandLine(args: seq[string]): Options =
     of "-e", "--env": result.envSettings.add value()
     of "--pid-env":
       let name = value()
-      if not isValidEnvName(name): die("invalid environment variable name: " & name)
-      result.pidEnv.add name
+      if isValidEnvName(name): result.pidEnv.add name
+      else: reportError("invalid environment variable name", name)
     of "-m", "--manifest": result.manifests.add value()
     of "--ro-bind": result.roBinds.add parseBindSpec(value())
     of "--rw-bind": result.rwBinds.add parseBindSpec(value())
@@ -267,15 +276,19 @@ proc parseCommandLine(args: seq[string]): Options =
     of "--stop-timeout":
       let v = value()
       try: result.stopTimeout = parseFloat(v)
-      except ValueError: die("invalid number for --stop-timeout: " & v)
+      except ValueError: reportError("invalid number for --stop-timeout", v)
     of "--no-init": result.noInit = true
     of "--no-pid-ns": result.noPidNs = true
     of "-d", "--dry-run": result.dryRun = true
     of "--help": stdout.write(usage); quit(0)
-    else: die("unknown option: " & arg & " (see --help)")
+    else: 
+      reportError("unknown option", arg)
 
     if hasInlineValue and not hasConsumedValue:
-      die("option " & arg & " does not accept a value but one has been specified")
+      reportError("option does not accept an argument", arg)
+
+  if errorCount > 0:
+    raiseProgramError(ExitCode.wrongCommandLine, "not proceeding because of errors in command-line arguments")
 
 # ------------------------------------------------------------- Building the plan
 #
@@ -501,7 +514,7 @@ proc setUpSandbox(c: var Config) =
 
 proc main(progName: string, args: seq[string]) =
 
-  let o = parseCommandLine(args)
+  let o = parseCommandLine(progName, args)
   var c = buildConfig(progName, o)
 
   if o.dryRun:

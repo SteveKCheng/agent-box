@@ -1,4 +1,4 @@
-import std/os
+import std/[os, strformat]
 
 proc cExit*(code: cint) {.importc: "exit", header: "<stdlib.h>", noreturn.}
   ## Nim's quit() saturates exit codes to 0..127 on POSIX (130 becomes 127)
@@ -55,6 +55,15 @@ proc reportSandboxError*(progName: string, error: SandboxError) =
     s.add(' ')
     s.add(error.path)
 
+  stderr.writeLine(s)
+
+## Report an error to the user, in parsing command-line arguments
+proc reportCommandLineError*(progName: string, argIndex: int, msg, arg: string) =
+  var s = fmt"{progName}: <cmd-line>({argIndex+1}): {msg}"
+  if arg.len != 0:
+    s.add(':')
+    s.add(' ')
+    s.add(arg)
   stderr.writeLine(s)
 
 proc check*[T: SomeInteger](r: T, operation: string, note = "", path = ""): T {.discardable.} =
