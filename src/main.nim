@@ -452,18 +452,10 @@ proc buildConfig(progName: string, o: Options): Config =
     c.rwBind("/proc", optional = false)
   c.addBasicDev()
 
-  c.roBind("/sys")
   c.tmpfs("/tmp", UnixPermTempDir)
   c.tmpfs("/run")
   c.dir("/run/lock")
   c.dir("/run/user/" & $c.targetUid)
-  c.tmpfs("/dev/shm", UnixPermTempDir)
-  c.dir("/var")
-  c.symlink("../run", "/var/run")
-  c.symlink("../run/lock", "/var/lock")
-  c.symlink("../tmp", "/var/tmp")
-  c.tmpfs("/var/cache")
-  c.dir("/etc")
   c.rwBind(o.workspace, userInfo.home, optional = false)
 
   var errorCount = 0

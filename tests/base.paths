@@ -1,3 +1,13 @@
+# These paths used to be hard-coded into agent-box
+ro /sys
+dir /var
+symlink ../run /var/run
+symlink ../run/lock /var/lock
+symlink ../tmp /var/tmp
+tmpfs /var/cache
+tmpfs /dev/shm
+dir /etc
+
 # Minimal system for the tests: programs and libraries from the host
 # (merged /usr: /bin etc. are symlinks on Fedora, directories elsewhere)
 ro,symlink /usr
