@@ -2,14 +2,14 @@ import std/[os, posix, algorithm, monotimes, times]
 import ./failure
 import ./linux
 
-proc execCommand*(argv: seq[string], env: seq[string]) =
+proc execCommand*(argv: seq[string], env: seq[string]) {.noreturn.} =
   # Only now do we know the PID: the init's fork() has happened, if any
   for name in env: 
     putEnv(name, $getpid())
 
   let c_argv = allocCStringArray(argv)
   discard execvp(c_argv[0], c_argv)
-  raiseOSError(osLastError(), "exec " & argv[0])
+  raiseSandboxError("exec", path=argv[0])
 
 # ------------------------------------------------------------- Supervising children
 #
@@ -80,7 +80,7 @@ proc supervise*(main: Pid, waitSet: var Sigset, asInit: bool,
       if pid < 0:
         if errno == EINTR: continue
         if errno == ECHILD and mainExited: return exitCode(mainStatus)
-        raiseOSError(osLastError(), "waitpid")
+        raiseSandboxError("waitpid")
       if pid == main:
         mainExited = true
         mainStatus = status
@@ -104,7 +104,7 @@ proc supervise*(main: Pid, waitSet: var Sigset, asInit: bool,
       sig = sigwaitinfo(waitSet, info)
     if sig < 0:
       if errno == EINTR: continue
-      raiseOSError(osLastError(), "sigwaitinfo")
+      raiseSandboxError("sigwaitinfo")
     if sig != SIGCHLD and info.si_code <= 0:
       # After `main` has exited, pass signals on to whatever is left
       discard kill(if mainExited: Pid(-1) else: main, sig)
@@ -129,7 +129,7 @@ proc runInit*(argv: seq[string],
   ## shell sees as a stopped job. We ignore it, as PID 1 does with signals
   ## it has no handler for. `fg` sends SIGCONT to the group.
   let pid = fork()
-  if pid < 0: raiseOSError(osLastError(), "fork")
+  if pid < 0: raiseSandboxError("fork")
   if pid == 0:
     var mask = origMask              # posix.sigprocmask wants a var
     var unused: Sigset
