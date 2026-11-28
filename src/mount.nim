@@ -152,7 +152,8 @@ proc bindSingleSourceToPath(srcFd: cint, srcPath, destPath: string, readOnly, de
   # specifically not to bind-mount the source: we re-create the symlink in the
   # sandbox's filesystem view and then abandon the detached bind-mount.
   if posix.S_ISLNK(st.st_mode):
-    let symlinkTarget = readlinkat(srcFd, "")
+    var symlinkTarget: string
+    check(readlinkat(srcFd, "", symlinkTarget), "readlinkat", path=destPath)
     createSymlink(symlinkTarget, destPath)
     return
 

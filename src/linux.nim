@@ -3,7 +3,7 @@
 # Most of these are in glibc's headers, but Nim's posix module only covers
 # POSIX. Declaring them is one line each; constants are from the Linux ABI.
 
-import std/[os, posix]
+import std/posix
 
 const
   CLONE_NEWNS* = 0x00020000
@@ -80,17 +80,15 @@ proc ioctl*(fd: cint, req: culong): cint {.importc, header: "<sys/ioctl.h>", var
 proc getSigaction*(sig: cint, act: ptr Sigaction, old: var Sigaction): cint
   {.importc: "sigaction", header: "<signal.h>".}   # posix.sigaction won't take nil
 
-proc readlinkat_raw(dirfd: cint, pathname, buf: cstring, bufsiz: int): int {.importc: "readlinkat", header: "<unistd.h>".}
+proc readlinkat_raw(dirfd: cint, pathname, buf: cstring, bufsiz: int): cint {.importc: "readlinkat", header: "<unistd.h>".}
 
 const maxSymlinkLen = 1024
-proc readlinkat*(dirfd: cint, pathname: string): string =
-  var buf = newString(maxSymlinkLen)
-  let len = readlinkat_raw(dirfd, pathname.cstring, cast[cstring](beginStore(buf, buf.len)), buf.len)
-  endStore(buf)
-  if len < 0:
-    raiseOSError(osLastError(), "readlinkat")
-  buf.setLen(len)
-  return buf
+proc readlinkat*(dirfd: cint, pathname: string, target: out string): cint =
+  target = newString(maxSymlinkLen)
+  let len = readlinkat_raw(dirfd, pathname.cstring, cast[cstring](target.beginStore(target.len)), target.len)
+  target.endStore()
+  target.setLen(if len < 0: 0 else: len)
+  return len
 
 proc openat*(dirfd: cint, pathname: cstring, flags: cint): cint {.importc, header: "<fcntl.h>".}
 proc fdopendir*(dirfd: cint): ptr posix.DIR {.importc, header: "<dirent.h>", sideEffect.}
