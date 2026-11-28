@@ -64,6 +64,8 @@ import ./failure
 import ./mount
 import ./manifest
 
+type EnvSetting = tuple[name: string, value: string]
+
 ## Internal configuration of agent-box.
 ## 
 ## Some members are duplicated from [Config], and get their values copied.
@@ -71,7 +73,7 @@ import ./manifest
 type Config = object
     progName: string
     ops: seq[Op]
-    env: seq[(string, string)]
+    env: seq[EnvSetting]
     command: seq[string]          # arguments vector to program to exec
     hostName: string
     shareNet: bool
@@ -145,7 +147,7 @@ iterator configLines(path: string): string =
 proc isValidEnvName(s: string): bool =
   s.len > 0 and s[0] in IdentStartChars and s.allCharsInSet(IdentChars)
 
-proc addEnvSetting(env: var seq[(string, string)], s: string) =
+proc addEnvSetting(env: var seq[EnvSetting], s: string) =
   ## "NAME=VALUE", or just "NAME" to pass through our own value. If we
   ## don't have one, the variable stays unset in the sandbox (rather than
   ## set but empty), as with `docker run -e NAME`.
@@ -307,6 +309,103 @@ proc realId(id: uint32, mapFile: string): uint32 =
     return uint32(parseUInt(fields[1]))
   id
 
+## Basic information about the Unix user to be constructed in the sandbox.
+## 
+## This information is initially extracted from the overrides of environment variables 
+## HOME, SHELL, LOGNAME specified to agent-box: see `buildEnvironmentConfig`.
+## 
+## For any one that is not overridden, the host's user database is read.
+## Typically, the user database is /etc/passwd.  But if the host is also
+## a sandbox, that file might not exist; and POSIX, strictly speaking,
+## does not require its existence.
+## 
+## If the user database is not present, agent-box tries reading from its own
+## environment.  (This path is not preferred since, as a general principle,
+## sandbox construction should be explicit.)
+## 
+## If even agent-box's environment does not supply the necessary settings,
+## some hard-coded defaults are used.
+## 
+## The real user's name from the host's user database is not read at all;
+## putting it in the sandbox may cause privacy issues.
+## 
+type UnixUserInfo = object
+  home: string     ## home directory
+  shell: string    ## preferred log-in shell
+  name: string     ## Unix name of the user
+
+proc buildEnvironmentConfig(o: Options, userInfo: out UnixUserInfo): seq[EnvSetting] =
+  ## Parse environment settings from command line and files.
+  ##
+  ## Except for a few special environment variables, 
+  ## none of them are inherited by default.
+  ##
+  ## POSIX (see https://pubs.opengroup.org/onlinepubs/9699919799/basedefs/V1_chap08.html)
+  ## appears to say these variables are required for a working system:
+  ##
+  ##  - HOME, LOGNAME: "The system shall initialize this variable…"
+  ##  - SHELL: "This variable shall represent a pathname of the user's preferred command language interpreter. "
+  ##  - TERM: "This variable shall represent the terminal type for which output is to be prepared."
+  ## 
+  ## The env. variables HOME, SHELL, LOGNAME are specifically extracted out by this
+  ## procedure, because they are needed for the other steps in constructing
+  ## the sandbox.  This extraction is the first step as described in the documentation
+  ## for UnixUserInfo.
+  
+  var env = newSeq[EnvSetting]()
+
+  # Add first, so it may be overridden by user
+  env.add ("TERM", getEnv("TERM"))
+
+  if o.envFile != "":
+    for line in configLines(o.envFile): env.addEnvSetting(line)
+  for s in o.envSettings: env.addEnvSetting(s)
+
+  userInfo = default(UnixUserInfo)
+  for entry in env:
+    case entry.name:
+      of "HOME": userInfo.home = entry.value
+      of "SHELL": userInfo.shell = entry.value
+      of "LOGNAME": userInfo.name = entry.value
+
+  return env
+
+proc finalizeUnixUserInfo(realUid: Uid, userInfo: var UnixUserInfo, env: var seq[EnvSetting]) =
+  ## Calculates and sets defaults for UnixUserInfo, if the user has not given
+  ## explicit overrides to agent-box.  See the documentation for UnixUserInfo.
+
+  let pw = getpwuid(realUid)
+
+  let resolvedHome = 
+    if userInfo.home != "": userInfo.home
+    elif pw != nil: $pw.pw_dir
+    else: getEnv("HOME")
+  if resolvedHome == "":
+    raiseProgramError(ExitCode.invalidHome, "cannot determine home directory for sandbox; set HOME manually")
+  elif resolvedHome == "/":
+    raiseProgramError(ExitCode.invalidHome, "HOME directory resolves to /; refusing to mount over the root")
+
+  var resolvedName =
+    if userInfo.name != "": userInfo.name
+    elif pw != nil: $pw.pw_name
+    else: getEnv("LOGNAME")
+  if resolvedName == "": resolvedName = "user"
+
+  var resolvedShell = 
+    if userInfo.shell != "": userInfo.shell
+    elif pw != nil: $pw.pw_shell
+    else: getEnv("SHELL")
+  if resolvedShell == "": resolvedShell = "/bin/sh" # POSIX default; assume it has been mounted
+
+  # Set HOME, SHELL, LOGNAME unless the user explicitly specified them
+  proc finalize(env: var seq[EnvSetting], envName: string, resolved: string, output: var string) =
+    if output == "":
+      output = resolved
+      env.add (envName, resolved)
+  finalize(env, "HOME", resolvedHome, userInfo.home)
+  finalize(env, "SHELL", resolvedShell, userInfo.shell)
+  finalize(env, "LOGNAME", resolvedName, userInfo.name)
+
 proc buildConfig(progName: string, o: Options): Config =
   var c: Config
   c.progName = progName
@@ -327,12 +426,9 @@ proc buildConfig(progName: string, o: Options): Config =
   else:
     c.targetUid = realUid; c.targetGid = realGid
 
-  let pw = getpwuid(realUid)
-  if pw == nil: die("current user not found in the user database")
-  let realHome = $pw.pw_dir
-  if realHome == "/":
-    die("home directory of " & $pw.pw_name & " is /: refusing to mount over the root")
-  let loginShell = $pw.pw_shell
+  var userInfo: UnixUserInfo
+  c.env = buildEnvironmentConfig(o, userInfo)
+  finalizeUnixUserInfo(realUid, userInfo, c.env)
 
   # Default host name if not set by the user
   # etcHostName is used for creating /etc/hosts below
@@ -366,7 +462,7 @@ proc buildConfig(progName: string, o: Options): Config =
   c.symlink("../tmp", "/var/tmp")
   c.tmpfs("/var/cache")
   c.dir("/etc")
-  c.rwBind(o.workspace, realHome, optional = false)
+  c.rwBind(o.workspace, userInfo.home, optional = false)
 
   var errorCount = 0
   for inputFileId in low(o.manifests)..high(o.manifests):
@@ -380,21 +476,14 @@ proc buildConfig(progName: string, o: Options): Config =
     c.ops.insert(items, pos = c.ops.len)
   
   if errorCount > 0:
-    raiseProgramError(ExitCode.manifestError, "stopping after encountering errors in the input manifests")
+    raiseProgramError(ExitCode.manifestError, "stopping after above errors in the input manifests")
 
   for (src, dest) in o.roBinds: c.roBind(src, dest, optional = false)
   for (src, dest) in o.rwBinds: c.rwBind(src, dest, optional = false)
 
-  # Environment: start empty, as bwrap --clearenv
-  c.env.add ("HOME", realHome)
-  c.env.add ("TERM", getEnv("TERM"))
-  if o.envFile != "":
-    for line in configLines(o.envFile): c.env.addEnvSetting(line)
-  for s in o.envSettings: c.env.addEnvSetting(s)
-
   # /etc/passwd, /etc/group, /etc/machine-id
   if c.targetUid == 0:
-    c.file("/etc/passwd", "root:x:0:0:Super User:" & realHome & ":" & loginShell & "\n" &
+    c.file("/etc/passwd", "root:x:0:0:Super User:" & userInfo.home & ":" & userInfo.shell & "\n" &
                           "nobody:x:65534:65534:Unmapped User:/:/usr/sbin/nologin\n")
     c.file("/etc/group", "root:x:0:\nnobody:x:65534:\n")
   else:
@@ -402,8 +491,8 @@ proc buildConfig(progName: string, o: Options): Config =
     let groupName = if gr != nil: $gr.gr_name else: "user"
     c.file("/etc/passwd",
       "root:x:0:0:Super User:/:/bin/sh\n" &
-      $pw.pw_name & ":x:" & $c.targetUid & ":" & $c.targetGid & ":Normal User:" &
-        realHome & ":" & loginShell & "\n" &
+      userInfo.name & ":x:" & $c.targetUid & ":" & $c.targetGid & ":Normal User:" &
+        userInfo.home & ":" & userInfo.shell & "\n" &
       "nobody:x:65534:65534:Unmapped User:/:/usr/sbin/nologin\n")
     c.file("/etc/group", "root:x:0:\n" & groupName & ":x:" & $c.targetGid & ":\n" &
                          "nobody:x:65534:\n")
@@ -415,7 +504,7 @@ proc buildConfig(progName: string, o: Options): Config =
                          "::1         localhost " & etcHostName & "\n")
 
   c.command = o.command
-  if c.command.len == 0: c.command = @[loginShell, "-l"]
+  if c.command.len == 0: c.command = @[userInfo.shell, "-l"]
 
   c.useInit = not o.noInit and (c.pidNs or isPid1)
   c.stopTimeout = o.stopTimeout
@@ -505,12 +594,22 @@ proc setUpSandbox(c: var Config) =
   check(syscall(SYS_landlock_restrict_self, rulesetFd, 0), "landlock_restrict_self")
   discard posix.close(cint(rulesetFd))
 
-  let home = c.env[0][1]
-  try: setCurrentDir(origCwd)
-  except OSError: setCurrentDir(home)
-
   discard clearenv()
-  for (name, value) in c.env: putEnv(name, value)
+  var home = ""
+  for (name, value) in c.env: 
+    putEnv(name, value)
+    if name == "HOME": home = value
+
+  # Current directory from the host might not exist in the sandbox.
+  # If it does not, try what HOME points to.  If that does not work, 
+  # report the error since it was supposed to be set properly.
+  try: 
+    setCurrentDir(origCwd)
+  except OSError: 
+    try: 
+      setCurrentDir(home)
+    except OSError:
+      raiseProgramError(ExitCode.invalidHome, "HOME directory does not exist in the sandbox")
 
 # ------------------------------------------------------------- Main
 

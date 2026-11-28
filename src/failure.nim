@@ -80,7 +80,8 @@ type ExitCode* = enum
   wrongCommandLine = 1,       ## Something wrong with the command-line arguments
   manifestError = 2,          ## Problem with parsing manifest files
   mountError = 3,             ## Problem with setting up the mount/filesystem namespace
-  unspecifiedError = 4        ## Some error that has not been categorized
+  invalidHome = 4,            ## Home directory is invalid
+  unspecifiedError = 10       ## Some error that has not been categorized
 
 ## Generic error to quit the agent-box program after other errors have been
 ## detected (and handled).
