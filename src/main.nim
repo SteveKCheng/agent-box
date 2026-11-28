@@ -57,7 +57,7 @@
 ## agent-box needs because `bwrap` can't configure the network namespace
 ## for a non-root sandbox user.
 
-import std/[cmdline, os, posix, sequtils, strutils]
+import std/[cmdline, os, posix, sequtils, strutils, sugar]
 import ./linux
 import ./process
 import ./failure
@@ -116,6 +116,8 @@ proc addBasicDev(c: var Config) =
   ##     to disable them, as long as the sandbox gets its own IPC namespace.
   ##     Unconditionally mounting (and creating the IPC namespace) avoids adding
   ##     extra command-line parameters to agent-box.
+  ##   - /dev/ttyN (for N=0,2) may be present if stdin/stderr are TTY
+  ##     devices (from the host) different from stdout.
   ## 
   ## For reference, POSIX requires only the following devices in /dev:
   ##   - /dev/console
@@ -164,24 +166,31 @@ proc addBasicDev(c: var Config) =
   # bwrap only maps stdout as the terminal device.  But stdin, stdout, stderr
   # can all be redirected, so we map the others too.
 
-  if isatty(1) != 0:
-    c.ops.add Op(kind: opBind, src: $ttyname(1), dest: "/dev/console", devices: true)
+  # Cache results of isatty to avoid duplicate system calls
+  var fdIsTty = default(array[0..2, bool])
+  for fd in 0..2: fdIsTty[fd] = (posix.isatty(fd.cint) != 0)
 
-  if isatty(0) != 0 or isatty(1) != 0 or isatty(2) != 0:
+  if fdIsTty[1]:
+    c.ops.add Op(kind: opBind, src: $posix.ttyname(1), dest: "/dev/console", devices: true)
+
+  if any(fdIsTty, b => b):
     # Gather (dev_t, ino_t) for stdin/stdout/stderr
-    var nodeInfo: array[0..2, (Dev, Ino)]
+    var nodeInfo = default(array[0..2, (Dev, Ino)])
     for fd in 0..2:
-      var st: Stat
-      check(fstat(fd.cint, st), "fstat", path=stdFdPaths[fd])
-      nodeInfo[fd] = (st.st_dev, st.st_ino)
+      nodeInfo[fd] = if fdIsTty[fd]:
+                       var st: Stat
+                       check(fstat(fd.cint, st), "fstat", path=stdFdPaths[fd])
+                       (st.st_dev, st.st_ino)
+                     else:
+                       (Dev(0), Ino(0))
 
     # If FDs do not all point to the same place, bind separate paths for stdin/stderr
     # (if applicable), to make ttyname(3) inside the sandbox work on them.
     proc tryBindTtyDevice(c: var Config, fd: int) =
-      if nodeInfo[fd] != nodeInfo[1] and isatty(fd.cint) != 0:
-        c.ops.add Op(kind: opBind, src: $ttyname(fd.cint), dest: "/dev/tty" & $fd, devices: true)
-    tryBindTtyDevice(c, 0)
-    if nodeInfo[0] != nodeInfo[2]: tryBindTtyDevice(c, 2)
+      if nodeInfo[fd] != nodeInfo[1] and fdIsTty[fd]:
+        c.ops.add Op(kind: opBind, src: $posix.ttyname(fd.cint), dest: "/dev/tty" & $fd, devices: true)
+    c.tryBindTtyDevice(0)
+    if nodeInfo[0] != nodeInfo[2]: c.tryBindTtyDevice(2)
     
   c.ops.add Op(kind: opMqueue, dest: "/dev/mqueue")
 
