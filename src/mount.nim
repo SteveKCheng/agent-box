@@ -93,7 +93,7 @@ proc createBindSource(op: Op): BindSource =
     # children before pivoting, but BindSource would need to keep a list of
     # all the children, and if there are many files in the directory, we may
     # run afoul of limits on the number of open file descriptors.
-    if not op.noFollowSymlink: die("cannot follow symlinks when binding children")
+    assert op.noFollowSymlink
     
     # We obviously require the source to be a directory, which implies we must 
     # follow symlinks (unlike the children).  The parent directory is not

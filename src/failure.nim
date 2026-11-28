@@ -92,10 +92,6 @@ type ProgramError* = object of CatchableError
 proc raiseProgramError*(exitCode: ExitCode, msg: string) {.noreturn.} =
   raise (ref ProgramError)(exitCode: exitCode, msg: msg)
 
-proc die*(msg: string) {.noreturn.} =
-  stderr.writeLine("agent-box: " & msg)
-  quit(1)
-
 ## Final exception handler that prints the error message and exits the process.
 proc exitOnCatchableError*(progName: string, exception: ref CatchableError) {.noreturn.} =
   var exitCode = ExitCode.unspecifiedError
