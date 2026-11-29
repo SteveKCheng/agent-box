@@ -295,7 +295,7 @@ proc parseCommandLine(progName: string, args: seq[string], showUsage: out bool):
 
     # First non-option starts the command; 
     # subsequent arguments, even if they start with '-', are not considered as 
-    # options to agent_box but to the target command
+    # options to agent-box but to the target command
     if not arg.startsWith('-') or arg == "-":
       result.command = args[i - 1 .. ^1]
       return
@@ -312,13 +312,25 @@ proc parseCommandLine(progName: string, args: seq[string], showUsage: out bool):
 
     # Read the value associated to an option, if it takes one.  
     # May only be called at most once.
+    #
+    # When the required argument is missing, which can only
+    # happen if there is a bare option at the end of all command-line
+    # parameters, an error is reported to the user and this procedure
+    # returns the empty string.  Check hasConsumedValue to distinguish
+    # this condition from an actual empty string supplied by the user.
+    # An explicit check is only required if parsing an empty string
+    # would report further errors to the user, since the entire
+    # parseCommandLine procedure would fail anyway.
     proc value(): string =
-      hasConsumedValue = true
-      if hasInlineValue: return inlineValue
-      if i >= args.len: 
+      assert not hasConsumedValue
+      if hasInlineValue: 
+        hasConsumedValue = true
+        return inlineValue
+      elif i >= args.len: 
         reportError("option requires an argument, but is missing", arg)
         return ""
       else:
+        hasConsumedValue = true
         inc i
         return args[i - 1]
 
@@ -326,13 +338,15 @@ proc parseCommandLine(progName: string, args: seq[string], showUsage: out bool):
     of "-E", "--env-file": result.envFile = value()
     of "-r", "--root": result.root = true
     of "-e", "--env": 
-      let setting = value()
-      if not result.envSettings.tryAddEnvSetting(setting):
-        reportError("invalid environment variable setting", setting)
+      let v = value()
+      if not hasConsumedValue: break
+      if not result.envSettings.tryAddEnvSetting(v):
+        reportError("invalid environment variable setting", v)
     of "--pid-env":
-      let name = value()
-      if isValidEnvName(name): result.pidEnv.add name
-      else: reportError("invalid environment variable name", name)
+      let v = value()
+      if not hasConsumedValue: break
+      if isValidEnvName(v): result.pidEnv.add(v)
+      else: reportError("invalid environment variable name", v)
     of "-m", "--manifest": result.manifests.add value()
     of "--ro-bind": result.roBinds.add parseBindSpec(value())
     of "--rw-bind": result.rwBinds.add parseBindSpec(value())
@@ -342,6 +356,7 @@ proc parseCommandLine(progName: string, args: seq[string], showUsage: out bool):
     of "--workspace": result.workspace = value()
     of "--stop-timeout":
       let v = value()
+      if not hasConsumedValue: break
       try: result.stopTimeout = parseFloat(v)
       except ValueError: reportError("invalid number for --stop-timeout", v)
     of "--no-init": result.noInit = true
