@@ -58,7 +58,17 @@ proc exitCode(status: cint): cint =
   ## As a shell reports it: 128 + N for death by signal N.
   if WIFEXITED(status): WEXITSTATUS(status) else: 128 + WTERMSIG(status)
 
-proc forwardable(info: SigInfo, asInit: bool): bool =
+proc openPidNamespace*(child: Pid): cint =
+  ## For the monitor: a descriptor of the PID namespace of `child`, the
+  ## sandbox's (see `forwardable`). -1 if the kernel can't give it (older
+  ## kernels), and then the monitor forwards every signal, as it did
+  ## before. `child` can't be reaped from under us: we're its parent.
+  let pidfd = cint(syscall(SYS_pidfd_open, child, 0'u32))
+  if pidfd < 0: return -1
+  result = linux.ioctl(pidfd, PIDFD_GET_PID_NAMESPACE)
+  discard posix.close(pidfd)
+
+proc forwardable(info: SigInfo, asInit: bool, sandboxPidNs: cint): bool =
   ## Whether to forward a signal we got to `main`: only if a process sent
   ## it from outside the sandbox. The others reach `main` already:
   ##
@@ -76,12 +86,24 @@ proc forwardable(info: SigInfo, asInit: bool): bool =
   ## PID in the receiver's namespace, 0 if it isn't there, so si_pid == 0
   ## means a sender outside, e.g. the monitor forwarding, or systemd when
   ## we're PID 1 of its PID namespace.
+  ##
+  ## The monitor can't: its PID namespace is the parent of the sandbox's,
+  ## in which it sees every process, so si_pid is never 0 for them. It
+  ## looks the sender up in the sandbox's namespace, `sandboxPidNs` (see
+  ## `openPidNamespace`), after the fact: the sender may have exited, and
+  ## been reaped, by then, e.g. `/bin/kill -INT 0` from a shell. Then we
+  ## forward the signal: a process that signalled its whole group wants
+  ## all of it to act on the signal, which a second copy rarely harms,
+  ## unlike a lost signal from outside.
   if info.si_code > 0: return false
   if asInit: return info.si_pid == 0
+  if sandboxPidNs >= 0 and info.si_pid > 0 and
+     linux.ioctl(sandboxPidNs, NS_GET_PID_IN_PIDNS, culong(info.si_pid)) > 0:
+    return false
   true
 
 proc supervise*(main: Pid, waitSet: var Sigset, asInit: bool,
-                stopTimeout = 0.0): cint =
+                stopTimeout = 0.0, sandboxPidNs: cint = -1): cint =
   ## Wait for `main` to exit, and return its exit code. Signals sent by
   ## processes outside the sandbox are forwarded to it (see `forwardable`).
   ##
@@ -126,7 +148,7 @@ proc supervise*(main: Pid, waitSet: var Sigset, asInit: bool,
     if sig < 0:
       if errno == EINTR: continue
       raiseSandboxError("sigwaitinfo")
-    if sig != SIGCHLD and forwardable(info, asInit):
+    if sig != SIGCHLD and forwardable(info, asInit, sandboxPidNs):
       # After `main` has exited, pass signals on to whatever is left
       discard kill(if mainExited: Pid(-1) else: main, sig)
 

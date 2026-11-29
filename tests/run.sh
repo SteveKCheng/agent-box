@@ -18,6 +18,7 @@ all_cases=(
   "test-signals.sh top"
   "test-signals.sh group"
   "test-signals.sh kill"
+  "test-group-signal.sh"
   "test-pid1.sh mixed"
   "test-pid1.sh control-group"
   "test-tty.sh"

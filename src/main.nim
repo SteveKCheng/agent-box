@@ -766,7 +766,8 @@ proc main(progName: string, args: seq[string]) =
   # Parent: the monitor. It keeps the pipe's write end open: the child
   # sees EOF on the read end only once we're gone.
   dropInherited([deathPipe[1]])
-  cExit(supervise(pid, waitSet, asInit = false))
+  cExit(supervise(pid, waitSet, asInit = false,
+                  sandboxPidNs = openPidNamespace(pid)))
 
 # nim's cmdline.getAppFilename resolves symbolic links etc. which we do not want.
 # We just want argv[0] from C, to report the name of the command as the user

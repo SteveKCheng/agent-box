@@ -65,6 +65,9 @@ const
   AUDIT_ARCH_AARCH64* = 0xC00000B7'u32
   AUDIT_ARCH_ARM* = 0x40000028'u32
 
+  PIDFD_GET_PID_NAMESPACE* = 0xFF05'u32        # <linux/pidfd.h>
+  NS_GET_PID_IN_PIDNS* = 0x8004B708'u32        # <linux/nsfs.h>
+
   TIOCSTI* = 0x5412'u32
   TIOCLINUX* = 0x541C'u32
 
@@ -86,6 +89,7 @@ var
   SYS_landlock_create_ruleset* {.importc, header: "<sys/syscall.h>".}: clong
   SYS_landlock_restrict_self* {.importc, header: "<sys/syscall.h>".}: clong
   SYS_close_range* {.importc, header: "<sys/syscall.h>".}: clong
+  SYS_pidfd_open* {.importc, header: "<sys/syscall.h>".}: clong
 
 type
   LandlockRulesetAttr* = object
