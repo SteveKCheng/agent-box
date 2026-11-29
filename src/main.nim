@@ -261,9 +261,9 @@ the init itself.
 
 ## Command-line options as parsed by `parseCommandLine`.
 type Options = object
-  envFile, hostName, workspace: string
+  hostName, workspace: string
   root, shareNet, generateEtcHosts, dryRun, noInit, noPidNs: bool
-  manifests: seq[string]
+  envFiles, manifests: seq[string]
   envSettings: seq[EnvSetting]
   pidEnv: seq[string]
   stopTimeout: float
@@ -335,7 +335,7 @@ proc parseCommandLine(progName: string, args: seq[string], showUsage: out bool):
         return args[i - 1]
 
     case arg
-    of "-E", "--env-file": result.envFile = value()
+    of "-E", "--env-file": result.envFiles.add value()
     of "-r", "--root": result.root = true
     of "-e", "--env": 
       let v = value()
@@ -438,11 +438,11 @@ proc buildEnvironmentConfig(progName: string,
   # Add first, so it may be overridden by user
   env.add ("TERM", getEnv("TERM"))
 
-  if o.envFile != "":
-    for (row, line) in configLines2(o.envFile): 
+  for inputPath in o.envFiles:
+    for (row, line) in configLines2(inputPath): 
       if not env.tryAddEnvSetting(line):
         inc errorCount
-        reportInputFileError(progName, o.envFile, row, 0, "invalid environment variable setting")
+        reportInputFileError(progName, inputPath, row, 0, "invalid environment variable setting")
 
   # Environment settings from command-line options override those in files
   env.add o.envSettings
