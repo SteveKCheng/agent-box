@@ -369,6 +369,11 @@ proc parseCommandLine(progName: string, args: seq[string], showUsage: out bool):
     if hasInlineValue and not hasConsumedValue:
       reportError("option does not accept an argument", arg)
 
+  # Stop the program if there are any problems with the arguments.
+  # Note that --help (showUsage) is ignored if it is mixed with bad
+  # options.  Linux programs are not consistent, but at least many
+  # GNU tools like /bin/ls behaves the same as agent-box currently,
+  # in this respect.
   if errorCount > 0:
     raiseProgramError(ExitCode.wrongCommandLine, "not proceeding because of errors on command line; see --help")
 
