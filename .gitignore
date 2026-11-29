@@ -3,3 +3,4 @@ agent-box
 tests/workspace/
 tests/scratch/
 tests/logs/
+tests/ioctl_check
