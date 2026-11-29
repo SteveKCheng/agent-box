@@ -58,12 +58,32 @@ proc exitCode(status: cint): cint =
   ## As a shell reports it: 128 + N for death by signal N.
   if WIFEXITED(status): WEXITSTATUS(status) else: 128 + WTERMSIG(status)
 
+proc forwardable(info: SigInfo, asInit: bool): bool =
+  ## Whether to forward a signal we got to `main`: only if a process sent
+  ## it from outside the sandbox. The others reach `main` already:
+  ##
+  ##  - Signals from the kernel (si_code > 0), e.g. those of the terminal
+  ##    on Ctrl-C, go to the whole foreground process group, `main`
+  ##    included.
+  ##  - Signals from inside the sandbox: a process there can't name us by
+  ##    PID (outside its namespace, or PID 1), so we get its signal only
+  ##    through the process group, with kill(0, ...), which `main` gets too
+  ##    (if in the same group). Forwarding it would deliver it twice. Nor
+  ##    do we forward signals sent to the init alone, e.g. `kill 1`: a
+  ##    process that wants to stop the sandbox can stop `main`, or itself.
+  ##
+  ## The init tells the two apart reliably: the kernel gives the sender's
+  ## PID in the receiver's namespace, 0 if it isn't there, so si_pid == 0
+  ## means a sender outside, e.g. the monitor forwarding, or systemd when
+  ## we're PID 1 of its PID namespace.
+  if info.si_code > 0: return false
+  if asInit: return info.si_pid == 0
+  true
+
 proc supervise*(main: Pid, waitSet: var Sigset, asInit: bool,
                 stopTimeout = 0.0): cint =
   ## Wait for `main` to exit, and return its exit code. Signals sent by
-  ## other processes are forwarded to it; signals from the terminal aren't,
-  ## because the terminal sends them to the whole foreground process
-  ## group, `main` included.
+  ## processes outside the sandbox are forwarded to it (see `forwardable`).
   ##
   ## As init, also reap every other child: orphaned processes in the PID
   ## namespace become our children. Once `main` has exited, ask everything
@@ -106,7 +126,7 @@ proc supervise*(main: Pid, waitSet: var Sigset, asInit: bool,
     if sig < 0:
       if errno == EINTR: continue
       raiseSandboxError("sigwaitinfo")
-    if sig != SIGCHLD and info.si_code <= 0:
+    if sig != SIGCHLD and forwardable(info, asInit):
       # After `main` has exited, pass signals on to whatever is left
       discard kill(if mainExited: Pid(-1) else: main, sig)
 
