@@ -103,7 +103,7 @@ check "faulty entries reported, and the sandbox not started" \
 ../agent-box: $m(7,27): malformed input: end of line encountered in the middle of a quoted string
 ../agent-box: $m(8): malformed input: try conflicts with other flags
 ../agent-box: $m(9): malformed input: unrecognized flag or operation 'chidren'
-../agent-box: stopping after above errors in the input manifests" \
+../agent-box: stopping after above errors in inputs" \
       "$err_out"
 check "exit status" 2 "$rc"
 

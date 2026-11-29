@@ -412,7 +412,10 @@ type UnixUserInfo = object
   shell: string    ## preferred log-in shell
   name: string     ## Unix name of the user
 
-proc buildEnvironmentConfig(progName: string, o: Options, userInfo: out UnixUserInfo): seq[EnvSetting] =
+proc buildEnvironmentConfig(progName: string, 
+                            o: Options, 
+                            userInfo: out UnixUserInfo,
+                            errorCount: var int): seq[EnvSetting] =
   ## Parse environment settings from command line and files.
   ##
   ## Except for a few special environment variables, 
@@ -438,6 +441,7 @@ proc buildEnvironmentConfig(progName: string, o: Options, userInfo: out UnixUser
   if o.envFile != "":
     for (row, line) in configLines2(o.envFile): 
       if not env.tryAddEnvSetting(line):
+        inc errorCount
         reportInputFileError(progName, o.envFile, row, 0, "invalid environment variable setting")
 
   # Environment settings from command-line options override those in files
@@ -510,8 +514,9 @@ proc buildConfig(progName: string, o: Options): Config =
   else:
     c.targetUid = realUid; c.targetGid = realGid
 
+  var errorCount = 0
   var userInfo: UnixUserInfo
-  c.env = buildEnvironmentConfig(progName, o, userInfo)
+  c.env = buildEnvironmentConfig(progName, o, userInfo, errorCount)
   finalizeUnixUserInfo(realUid, userInfo, c.env)
 
   # Default host name if not set by the user
@@ -540,7 +545,6 @@ proc buildConfig(progName: string, o: Options): Config =
   c.dir("/run/user/" & $c.targetUid)
   c.rwBind(o.workspace, userInfo.home, optional = false)
 
-  var errorCount = 0
   for inputFileId in low(o.manifests)..high(o.manifests):
     let manifestPath = o.manifests[inputFileId]
 
@@ -552,7 +556,7 @@ proc buildConfig(progName: string, o: Options): Config =
     c.ops.insert(items, pos = c.ops.len)
   
   if errorCount > 0:
-    raiseProgramError(ExitCode.manifestError, "stopping after above errors in the input manifests")
+    raiseProgramError(ExitCode.manifestError, "stopping after above errors in inputs")
 
   for (src, dest) in o.roBinds: c.roBind(src, dest, optional = false)
   for (src, dest) in o.rwBinds: c.rwBind(src, dest, optional = false)
