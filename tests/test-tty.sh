@@ -7,6 +7,7 @@ cd "$(dirname -- "$0")"
 . ./lib.sh
 
 box="$PWD/../agent-box --workspace $ws -m $PWD/base.paths"
+[ -x suspend_group ] || { echo >&2 "$0: $PWD/suspend_group is not built"; exit 2; }
 
 # What the user types: a line or a control key, then a pause for the
 # output to appear
@@ -26,6 +27,9 @@ typing() {
   line "$box -- bash --norc -i" 1.0
   line "sleep 30 &" 0.3
   line "jobs; kill %1; exit" 1.0
+  # A program that suspends itself, as vim does on Ctrl-Z in raw mode
+  line "$box --ro-bind $PWD/suspend_group -- $PWD/suspend_group" 1.0
+  line "fg" 1.0
   line "exit" 0.5
 }
 
@@ -42,4 +46,7 @@ check_match "Ctrl-Z stops the sandbox as a job" \
 check_match "the command is stopped too" '^T +sleep 1$' "$transcript"
 check_match "fg resumes it" '^slept$' "$transcript"
 check_match "job control in a shell in the sandbox" '^\[1\]\+ +Running +sleep 30 &$' "$transcript"
+check_match "kill(0, SIGTSTP) from the command stops the sandbox as a job" \
+            '^\[1\]\+ +Stopped +.*agent-box .*suspend_group$' "$transcript"
+check_match "fg resumes it, after kill(0, SIGTSTP)" '^resumed$' "$transcript"
 finish

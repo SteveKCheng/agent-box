@@ -4,3 +4,4 @@ tests/workspace/
 tests/scratch/
 tests/logs/
 tests/ioctl_check
+tests/suspend_group

@@ -128,7 +128,11 @@ proc runInit*(argv: seq[string],
   ## mode, with setsid(), loses it). On Ctrl-Z, the terminal sends SIGTSTP
   ## to the group: the command stops, and so does the monitor, which the
   ## shell sees as a stopped job. We ignore it, as PID 1 does with signals
-  ## it has no handler for. `fg` sends SIGCONT to the group.
+  ## it has no handler for. `fg` sends SIGCONT to the group. A program that
+  ## reads the terminal in raw mode, e.g. vim, gets Ctrl-Z as a key, and
+  ## sends SIGTSTP to the group itself: that reaches the monitor only
+  ## because the monitor is in the sandbox's Landlock domain (see
+  ## confineScope).
   let pid = fork()
   if pid < 0: raiseSandboxError("fork")
   if pid == 0:
@@ -138,6 +142,43 @@ proc runInit*(argv: seq[string],
     execCommand(argv, env)
   dropInherited()
   cExit(supervise(pid, waitSet, asInit = true, stopTimeout))
+
+# ------------------------------------------------------------- Landlock
+
+proc confineScope*() =
+  ## Landlock scoping (Linux 6.12+): this process and all it starts can't
+  ## signal processes outside, or connect to their abstract Unix sockets.
+  ## (ptrace outside is already denied to any Landlock domain.)
+  ##
+  ## Signals: without a PID namespace (--no-pid-ns), the sandbox could
+  ## otherwise signal all your processes. With one, it can't name them by
+  ## PID, but it can still signal its process group, with kill(0, ...),
+  ## and other processes may be in it: those of the shell script that runs
+  ## agent-box, or of the pipeline that agent-box is part of. The new PID
+  ## namespace isn't enough.
+  ##
+  ## Abstract sockets: they belong to the network namespace, so with
+  ## --share-net, the sandbox could connect to the host's otherwise, e.g.
+  ## X11's @/tmp/.X11-unix/X0, which takes keyboard input.
+  ##
+  ## Called before the sandbox is created, so the monitor is in the domain
+  ## too, and the sandbox can signal it, but no other process outside. vim
+  ## and other programs that read the terminal in raw mode get Ctrl-Z as a
+  ## key, and suspend themselves with kill(0, SIGTSTP): the monitor must
+  ## stop too, or the shell, which waits for the monitor, doesn't see the
+  ## job stop. The monitor itself never signals or connects outside the
+  ## domain. This scope-only ruleset handles no file accesses, so it
+  ## doesn't stop us from mounting.
+  ##
+  ## Landlock needs no_new_privs, which the sandbox should have anyway:
+  ## no gaining privileges through setuid programs.
+  check(prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), "prctl", "PR_SET_NO_NEW_PRIVS")
+  var ruleset = LandlockRulesetAttr(
+    scoped: LANDLOCK_SCOPE_SIGNAL or LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET)
+  let rulesetFd = check(syscall(SYS_landlock_create_ruleset, addr ruleset,
+                                sizeof(ruleset), 0), "landlock_create_ruleset")
+  check(syscall(SYS_landlock_restrict_self, rulesetFd, 0), "landlock_restrict_self")
+  discard posix.close(cint(rulesetFd))
 
 # ------------------------------------------------------------- Seccomp
 #

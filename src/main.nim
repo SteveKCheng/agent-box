@@ -40,6 +40,8 @@
 ## In all cases, Landlock keeps the sandbox from signalling or tracing
 ## processes outside it, and a seccomp filter keeps it from injecting input
 ## into the terminal (TIOCSTI), while it keeps the terminal for job control.
+## The monitor is in the Landlock domain too, so that the sandbox can stop
+## it along with itself, as on Ctrl-Z (see confineScope in process.nim).
 ##
 ## Before running the command, the sandbox is set up in two user namespaces:
 ##
@@ -673,20 +675,6 @@ proc setUpSandbox(c: var Config) =
   # ns2: the target user, with all mounts locked (see the top of this file)
   check(unshare(CLONE_NEWUSER or CLONE_NEWNS), "unshare", "ns2")
   mapIds(c.targetUid, 0, c.targetGid, 0)
-  check(prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), "prctl", "PR_SET_NO_NEW_PRIVS")
-
-  # Landlock scoping (Linux 6.12+): the sandbox can't signal processes
-  # outside it, or connect to their abstract Unix sockets. (ptrace outside
-  # is already denied to any Landlock domain.) This is what makes running
-  # without a PID namespace acceptable; with one, it's a second line of
-  # defence, e.g. for agent-box and specchio outside.
-  var ruleset = LandlockRulesetAttr(
-    scoped: LANDLOCK_SCOPE_SIGNAL or LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET)
-  let rulesetFd = check(syscall(SYS_landlock_create_ruleset, addr ruleset,
-                                sizeof(ruleset), 0), "landlock_create_ruleset")
-  check(syscall(SYS_landlock_restrict_self, rulesetFd, 0), "landlock_restrict_self")
-  discard posix.close(cint(rulesetFd))
-
   # No typing into the user's terminal (see process.nim)
   blockTerminalInjection()
 
@@ -730,6 +718,10 @@ proc main(progName: string, args: seq[string]) =
   var flags = CLONE_NEWUSER or CLONE_NEWNS or CLONE_NEWIPC or CLONE_NEWCGROUP
   if not c.shareNet: flags = flags or CLONE_NEWNET
   if c.hostName != "": flags = flags or CLONE_NEWUTS
+
+  # Before the sandbox exists, so that the monitor, if any, is inside the
+  # domain too (see confineScope in process.nim)
+  confineScope()
 
   # Signals that arrive now wait until we're ready to forward them
   var origMask: Sigset
