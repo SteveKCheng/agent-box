@@ -389,23 +389,28 @@ proc realId(id: uint32, mapFile: string): uint32 =
 
 ## Basic information about the Unix user to be constructed in the sandbox.
 ## 
-## This information is initially extracted from the overrides of environment variables 
-## HOME, SHELL, LOGNAME specified to agent-box: see `buildEnvironmentConfig`.
+## This information is initially extracted from the overrides of environment 
+## variables HOME, SHELL, LOGNAME specified to agent-box: see 
+## `buildEnvironmentConfig`.
 ## 
-## For any one that is not overridden, the host's user database is read.
-## Typically, the user database is /etc/passwd.  But if the host is also
-## a sandbox, that file might not exist; and POSIX, strictly speaking,
+## For any one that is not overridden, the value from the host's user database 
+## is read.  Typically, the user database is /etc/passwd.  But if the host is 
+## also a sandbox, that file might not exist; and POSIX, strictly speaking,
 ## does not require its existence.
 ## 
 ## If the user database is not present, agent-box tries reading from its own
-## environment.  (This path is not preferred since, as a general principle,
-## sandbox construction should be explicit.)
+## environment.  (This choice is not preferred since the guiding principle
+## of agent-box is that potentially-sensitive items like $HOME should be 
+## explicitly whitelisted.  Of course, here, the real guard against leakage is
+## to not mount the host's $HOME at all, but it is still surprising behavior
+## for agent-box inherited a $HOME setting pointing to a non-existent 
+## directory in the sandbox.)
 ## 
 ## If even agent-box's environment does not supply the necessary settings,
 ## some hard-coded defaults are used.
 ## 
 ## The real user's name from the host's user database is not read at all;
-## putting it in the sandbox may cause privacy issues.
+## putting it in the sandbox may violate the user's privacy.
 ## 
 type UnixUserInfo = object
   home: string     ## home directory
