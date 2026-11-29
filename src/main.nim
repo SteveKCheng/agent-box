@@ -2,7 +2,9 @@
 ##
 ## Functionalities from the old shell-script wrapper that are not covered:
 ## --tunnel-net (pasta), --filter-file, port forwarding (wrap
-## this program in specchio instead), --openssh, seccomp.
+## this program in specchio instead), --openssh, and seccomp filters other
+## than the one against TIOCSTI. bwrap's --new-session isn't needed: wrap
+## agent-box in setsid(1).
 ##
 ## Process structure, by default:
 ##
@@ -36,7 +38,8 @@
 ##    lines (but not their environment).
 ##
 ## In all cases, Landlock keeps the sandbox from signalling or tracing
-## processes outside it.
+## processes outside it, and a seccomp filter keeps it from injecting input
+## into the terminal (TIOCSTI), while it keeps the terminal for job control.
 ##
 ## Before running the command, the sandbox is set up in two user namespaces:
 ##
@@ -683,6 +686,9 @@ proc setUpSandbox(c: var Config) =
                                 sizeof(ruleset), 0), "landlock_create_ruleset")
   check(syscall(SYS_landlock_restrict_self, rulesetFd, 0), "landlock_restrict_self")
   discard posix.close(cint(rulesetFd))
+
+  # No typing into the user's terminal (see process.nim)
+  blockTerminalInjection()
 
   discard clearenv()
   var home = ""

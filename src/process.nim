@@ -1,4 +1,4 @@
-import std/[os, posix, algorithm, monotimes, times]
+import std/[os, posix, algorithm, monotimes, times, tables]
 import ./failure
 import ./linux
 
@@ -138,3 +138,101 @@ proc runInit*(argv: seq[string],
     execCommand(argv, env)
   dropInherited()
   cExit(supervise(pid, waitSet, asInit = true, stopTimeout))
+
+# ------------------------------------------------------------- Seccomp
+#
+# A program in the sandbox shares the user's terminal, for job control
+# among others. The TIOCSTI ioctl pushes characters into a terminal's input
+# queue, as if typed: whoever reads the terminal next, e.g. the user's
+# shell once agent-box exits, runs them as commands, outside the sandbox.
+# TIOCLINUX can do the same on a virtual console, by pasting its selection.
+# Since Linux 6.2, the dev.tty.legacy_tiocsti sysctl can disable TIOCSTI
+# (TIOCLINUX's paste needs CAP_SYS_ADMIN since 6.7), but not every kernel
+# sets it so. bwrap closes the hole with --new-session, which, by moving
+# the command out of the terminal's session, also takes away job control;
+# wrap agent-box in setsid(1) for that. We filter the two ioctls with
+# seccomp instead, which unprivileged processes may do once they have
+# no_new_privs set.
+#
+# The filter is classic BPF over struct seccomp_data. It has to cover every
+# system call ABI that a process can use, whatever it runs as: e.g. an
+# x86-64 process can make i386 system calls with `int $0x80`, with other
+# system call numbers. The kernel uses only the low 32 bits of the ioctl's
+# request, so the filter compares only those: Flatpak's, comparing all 64,
+# could be bypassed by setting high bits (CVE-2019-10063).
+
+when cpuEndian != littleEndian:
+  {.error: "seccomp filter: the request's low 32 bits are found for little-endian only".}
+
+when defined(amd64):
+  const
+    nativeArch = AUDIT_ARCH_X86_64
+    # The x32 ABI shares the arch value, with bit 30 set in the system call
+    # number, and its own number for ioctl (514), besides x86-64's (16)
+    nativeNrMask = not 0x40000000'u32
+    nativeIoctls = [16'u32, 514]
+    compatArch = AUDIT_ARCH_I386
+    compatIoctl = 54'u32
+elif defined(arm64):
+  const
+    nativeArch = AUDIT_ARCH_AARCH64
+    nativeNrMask = not 0'u32
+    nativeIoctls = [29'u32, 29]
+    compatArch = AUDIT_ARCH_ARM          # AArch32 (EABI) processes
+    compatIoctl = 54'u32
+else:
+  {.error: "seccomp filter: unsupported architecture".}
+
+type BpfInsn = object
+  label: string            # names this instruction, as a jump target
+  code: uint16
+  k: uint32
+  jt, jf: string           # jump targets, if true and false; "" is the next
+
+proc load(offset: uint32, label = ""): BpfInsn =
+  BpfInsn(label: label, code: BPF_LD or BPF_W or BPF_ABS, k: offset)
+proc andWith(k: uint32): BpfInsn = BpfInsn(code: BPF_ALU or BPF_AND or BPF_K, k: k)
+proc jumpIfEq(k: uint32, jt: string, jf = "", label = ""): BpfInsn =
+  BpfInsn(label: label, code: BPF_JMP or BPF_JEQ or BPF_K, k: k, jt: jt, jf: jf)
+proc ret(k: uint32, label: string): BpfInsn =
+  BpfInsn(label: label, code: BPF_RET or BPF_K, k: k)
+
+proc assemble(insns: openArray[BpfInsn]): seq[SockFilter] =
+  ## Resolve labels into the offsets of (forward-only) jumps.
+  var labels: Table[string, int]
+  for i, insn in insns:
+    if insn.label != "": labels[insn.label] = i
+  proc offset(labels: Table[string, int], target: string, at: int): uint8 =
+    if target == "": return 0
+    let i = labels[target]
+    doAssert i > at and i - at - 1 <= int(high(uint8))
+    uint8(i - at - 1)
+  for i, insn in insns:
+    result.add SockFilter(code: insn.code, k: insn.k,
+                          jt: offset(labels, insn.jt, i),
+                          jf: offset(labels, insn.jf, i))
+
+proc blockTerminalInjection*() =
+  ## Make the TIOCSTI and TIOCLINUX ioctls fail with EPERM (as in Flatpak),
+  ## in this process and all it starts. Requires no_new_privs.
+  let program = assemble([
+    load(SECCOMP_DATA_ARCH),
+    jumpIfEq(nativeArch, "", "compat"),
+    load(SECCOMP_DATA_NR),
+    andWith(nativeNrMask),
+    jumpIfEq(nativeIoctls[0], "ioctl"),
+    jumpIfEq(nativeIoctls[1], "ioctl", "allow"),
+    jumpIfEq(compatArch, "", "unknown", label = "compat"),
+    load(SECCOMP_DATA_NR),
+    jumpIfEq(compatIoctl, "ioctl", "allow"),
+    load(SECCOMP_DATA_ARGS + 8, label = "ioctl"),   # args[1], its low half
+    jumpIfEq(TIOCSTI, "deny"),
+    jumpIfEq(TIOCLINUX, "deny", "allow"),
+    ret(SECCOMP_RET_ALLOW, "allow"),
+    ret(SECCOMP_RET_ERRNO or uint32(EPERM), "deny"),
+    # An ABI we don't know of (none, on Linux as of 7.x): fail closed
+    ret(SECCOMP_RET_ERRNO or uint32(ENOSYS), "unknown"),
+  ])
+  var prog = SockFprog(len: cushort(program.len), filter: addr program[0])
+  check(prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, addr prog, 0, 0),
+        "prctl", "PR_SET_SECCOMP")

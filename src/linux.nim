@@ -37,6 +37,36 @@ const
 
   PR_SET_PDEATHSIG* = 1
   PR_SET_NO_NEW_PRIVS* = 38
+  PR_SET_SECCOMP* = 22
+  SECCOMP_MODE_FILTER* = 2
+  SECCOMP_RET_ALLOW* = 0x7fff0000'u32
+  SECCOMP_RET_ERRNO* = 0x00050000'u32   # | errno in the low 16 bits
+
+  # Classic BPF opcodes, from <linux/bpf_common.h>
+  BPF_LD* = 0x00'u16
+  BPF_ALU* = 0x04'u16
+  BPF_JMP* = 0x05'u16
+  BPF_RET* = 0x06'u16
+  BPF_W* = 0x00'u16
+  BPF_ABS* = 0x20'u16
+  BPF_AND* = 0x50'u16
+  BPF_JEQ* = 0x10'u16
+  BPF_K* = 0x00'u16
+
+  # struct seccomp_data: int nr; __u32 arch; __u64 instruction_pointer;
+  # __u64 args[6]
+  SECCOMP_DATA_NR* = 0'u32
+  SECCOMP_DATA_ARCH* = 4'u32
+  SECCOMP_DATA_ARGS* = 16'u32
+
+  # From <linux/audit.h>
+  AUDIT_ARCH_X86_64* = 0xC000003E'u32
+  AUDIT_ARCH_I386* = 0x40000003'u32
+  AUDIT_ARCH_AARCH64* = 0xC00000B7'u32
+  AUDIT_ARCH_ARM* = 0x40000028'u32
+
+  TIOCSTI* = 0x5412'u32
+  TIOCLINUX* = 0x541C'u32
 
   LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET* = 1'u64
   LANDLOCK_SCOPE_SIGNAL* = 2'u64
@@ -66,6 +96,13 @@ type
     name*: array[16, char]
     flags*: cshort
     pad*: array[22, byte]
+  SockFilter* = object     # struct sock_filter: one classic BPF instruction
+    code*: uint16
+    jt*, jf*: uint8
+    k*: uint32
+  SockFprog* = object      # struct sock_fprog
+    len*: cushort
+    filter*: ptr SockFilter
 
 proc syscall*(number: clong): clong {.importc, header: "<unistd.h>", varargs.}
 proc mount*(src, target, fstype: cstring, flags: culong, data: cstring): cint

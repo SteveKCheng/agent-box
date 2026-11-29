@@ -13,6 +13,7 @@ all_cases=(
   "test-manifest.sh"
   "test-escape.sh"
   "test-fds.sh"
+  "test-seccomp.sh"
   "test-init.sh"
   "test-signals.sh top"
   "test-signals.sh group"
