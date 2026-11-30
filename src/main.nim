@@ -165,7 +165,8 @@ proc addBasicDev(c: var Config) =
   # The above has been paraphrased from what Google Gemini said about this issue.
   # For more details:
   #
-  #  - https://sourceware.org/pipermail/glibc-bugs/2017-October/039178.html.
+  #  - https://sourceware.org/pipermail/glibc-bugs/2017-October/039178.html
+  #  - https://codebrowser.dev/glibc/glibc/sysdeps/posix/ttyname_r.c.html
   #  - https://github.com/containers/bubblewrap/blob/10041dc38b56305317862a0f69d61f8f2113f774/bubblewrap.c#L1488
   #
   # bwrap only maps stdout as the terminal device.  But stdin, stdout, stderr
@@ -174,9 +175,6 @@ proc addBasicDev(c: var Config) =
   # Cache results of isatty to avoid duplicate system calls
   var fdIsTty = default(array[0..2, bool])
   for fd in 0..2: fdIsTty[fd] = (posix.isatty(fd.cint) != 0)
-
-  if fdIsTty[1]:
-    c.ops.add Op(kind: opBind, src: $posix.ttyname(1), dest: "/dev/console", devices: true)
 
   if any(fdIsTty, b => b):
     # Gather (dev_t, ino_t) for stdin/stdout/stderr
@@ -189,14 +187,28 @@ proc addBasicDev(c: var Config) =
                      else:
                        (Dev(0), Ino(0))
 
-    # If FDs do not all point to the same place, bind separate paths for stdin/stderr
-    # (if applicable), to make ttyname(3) inside the sandbox work on them.
-    proc tryBindTtyDevice(c: var Config, fd: int) =
-      if nodeInfo[fd] != nodeInfo[1] and fdIsTty[fd]:
-        c.ops.add Op(kind: opBind, src: $posix.ttyname(fd.cint), dest: "/dev/tty" & $fd, devices: true)
-    c.tryBindTtyDevice(0)
-    if nodeInfo[0] != nodeInfo[2]: c.tryBindTtyDevice(2)
+    # If stdin/stdout/stderr is a TTY, bind /dev/console to it.
+    #
+    # If the TTYs behind the FDs are distinct, bind them under different names.
+    # Since it is more common to redirect stdout away from the terminal but leave
+    # stderr pointing to the terminal, than the other way around, we prefer stderr
+    # for the title of /dev/console.  stdin, if distinct, is not bound as 
+    # /dev/console since Linux applications conventionally only write to, and
+    # not read from, the latter.
+    #
+    # Note also that we do not label the TTYs as /dev/ttyN since, conventionally, 
+    # under Linux, /dev/ttyN means the Nth virtual console.
+
+    let fd = if fdIsTty[2]: 2 elif fdIsTty[1]: 1 else: 0
+    if fd != 0:
+      c.ops.add Op(kind: opBind, src: $posix.ttyname(fd.cint), dest: "/dev/console", devices: true)
+
+    if fdIsTty[1] and fdIsTty[2] and nodeInfo[1] != nodeInfo[2]:
+      c.ops.add Op(kind: opBind, src: $posix.ttyname(1), dest: "/dev/tty-stdout", devices: true)
     
+    if fdIsTty[0] and (fd == 0 or nodeInfo[0] != nodeInfo[fd]):
+      c.ops.add Op(kind: opBind, src: $posix.ttyname(0), dest: "/dev/tty-stdin", devices: true)
+
   c.ops.add Op(kind: opMqueue, dest: "/dev/mqueue")
 
 # ------------------------------------------------------------- Input files
