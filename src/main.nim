@@ -88,24 +88,24 @@ type Config = object
     stopTimeout: float            # init: seconds to wait for leftover processes
     pidEnv: seq[string]           # variables to set to the command's PID
 
-proc roBind(c: var Config, src: string, dest = "", optional = true) =
-  c.ops.add Op(kind: opBind, src: src, dest: (if dest == "": src else: dest),
+proc roBind(self: var seq[Op], src: string, dest = "", optional = true) =
+  self.add Op(kind: opBind, src: src, dest: (if dest == "": src else: dest),
                readOnly: true, optional: optional)
-proc rwBind(c: var Config, src: string, dest = "", optional = true) =
-  c.ops.add Op(kind: opBind, src: src, dest: (if dest == "": src else: dest),
-               optional: optional)
-proc devBind(c: var Config, path: string, optional = true) =
-  c.ops.add Op(kind: opBind, src: path, dest: path, devices: true, optional: optional)
-proc tmpfs(c: var Config, dest: string, mode = UnixPermDefaultDir) =
-  c.ops.add Op(kind: opTmpfs, dest: dest, tmpFsPerm: mode, size: -1)
-proc dir(c: var Config, dest: string, mode = UnixPermDefaultDir) =
-  c.ops.add Op(kind: opDir, dest: dest, dirPerm: mode)
-proc symlink(c: var Config, target, dest: string) =
-  c.ops.add Op(kind: opSymlink, target: target, dest: dest)
-proc file(c: var Config, dest, content: string, mode = 0o444) =
-  c.ops.add Op(kind: opFile, dest: dest, content: content, fileMode: mode)
+proc rwBind(self: var seq[Op], src: string, dest = "", optional = true) =
+  self.add Op(kind: opBind, src: src, dest: (if dest == "": src else: dest),
+              optional: optional)
+proc devBind(self: var seq[Op], path: string, optional = true) =
+  self.add Op(kind: opBind, src: path, dest: path, devices: true, optional: optional)
+proc tmpfs(self: var seq[Op], dest: string, mode = UnixPermDefaultDir) =
+  self.add Op(kind: opTmpfs, dest: dest, tmpFsPerm: mode, size: -1)
+proc dir(self: var seq[Op], dest: string, mode = UnixPermDefaultDir) =
+  self.add Op(kind: opDir, dest: dest, dirPerm: mode)
+proc symlink(self: var seq[Op], target, dest: string) =
+  self.add Op(kind: opSymlink, target: target, dest: dest)
+proc file(self: var seq[Op], dest, content: string, mode = 0o444) =
+  self.add Op(kind: opFile, dest: dest, content: content, fileMode: mode)
 
-proc addBasicDev(c: var Config) =
+proc addBasicDev(self: var seq[Op]) =
   ## A minimal /dev that's required to run basic programs in Linux.
   ##
   ## Works similarly to bwrap's --dev option, except that:
@@ -129,20 +129,20 @@ proc addBasicDev(c: var Config) =
   ##   - /dev/tty
   ## See: https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap10.html
 
-  c.dir("/dev")
+  self.dir("/dev")
   
   for node in ["/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty"]:
-    c.devBind(node, optional = false)
+    self.devBind(node, optional = false)
 
   # Enable sandboxed programs to create pseudo-terminals
-  c.ops.add Op(kind: opDevpts, dest: "/dev/pts")
-  c.symlink("pts/ptmx", "/dev/ptmx")
+  self.add Op(kind: opDevpts, dest: "/dev/pts")
+  self.symlink("pts/ptmx", "/dev/ptmx")
 
   # Conventional symlinks for the standard file descriptors
-  c.symlink("/proc/self/fd", "/dev/fd")
+  self.symlink("/proc/self/fd", "/dev/fd")
   let stdFdPaths = ["/dev/stdin", "/dev/stdout", "/dev/stderr"]
   for fd, path in stdFdPaths:
-    c.symlink("/proc/self/fd/" & $fd, path)
+    self.symlink("/proc/self/fd/" & $fd, path)
 
   # /dev/console is not the host's /dev/console.  It just points to the initial TTY,
   # if the sandbox is being started from an interactive terminal.  
@@ -200,15 +200,15 @@ proc addBasicDev(c: var Config) =
 
     let fd = if fdIsTty[2]: 2 elif fdIsTty[1]: 1 else: 0
     if fd != 0:
-      c.ops.add Op(kind: opBind, src: $posix.ttyname(fd.cint), dest: "/dev/console", devices: true)
+      self.add Op(kind: opBind, src: $posix.ttyname(fd.cint), dest: "/dev/console", devices: true)
 
     if fdIsTty[1] and fdIsTty[2] and nodeInfo[1] != nodeInfo[2]:
-      c.ops.add Op(kind: opBind, src: $posix.ttyname(1), dest: "/dev/tty-stdout", devices: true)
+      self.add Op(kind: opBind, src: $posix.ttyname(1), dest: "/dev/tty-stdout", devices: true)
     
     if fdIsTty[0] and (fd == 0 or nodeInfo[0] != nodeInfo[fd]):
-      c.ops.add Op(kind: opBind, src: $posix.ttyname(0), dest: "/dev/tty-stdin", devices: true)
+      self.add Op(kind: opBind, src: $posix.ttyname(0), dest: "/dev/tty-stdin", devices: true)
 
-  c.ops.add Op(kind: opMqueue, dest: "/dev/mqueue")
+  self.add Op(kind: opMqueue, dest: "/dev/mqueue")
 
 # ------------------------------------------------------------- Input files
 
@@ -426,10 +426,10 @@ proc buildConfig(progName: string, o: Options): Config =
     c.ops.add Op(kind: opProc, dest: "/proc")
   else:
     # A new proc instance needs a new PID namespace: use the host's
-    c.rwBind("/proc", optional = false)
-  c.addBasicDev()
+    c.ops.rwBind("/proc", optional = false)
+  c.ops.addBasicDev()
 
-  c.tmpfs("/tmp", UnixPermTempDir)
+  c.ops.tmpfs("/tmp", UnixPermTempDir)
 
   # Populate parameters for systemd-style parameter expansion when parsing manifests
   let paramSubst = ParamSubst(home: "/" & userInfo.home.strip(chars={'/'}), 
@@ -449,30 +449,30 @@ proc buildConfig(progName: string, o: Options): Config =
   if errorCount > 0:
     raiseProgramError(ExitCode.manifestError, "stopping after above errors in inputs")
 
-  for (src, dest) in o.roBinds: c.roBind(src, dest, optional = false)
-  for (src, dest) in o.rwBinds: c.rwBind(src, dest, optional = false)
+  for (src, dest) in o.roBinds: c.ops.roBind(src, dest, optional = false)
+  for (src, dest) in o.rwBinds: c.ops.rwBind(src, dest, optional = false)
 
   # /etc/passwd, /etc/group, /etc/machine-id
   if c.targetUid == 0:
-    c.file("/etc/passwd", "root:x:0:0:Super User:" & userInfo.home & ":" & userInfo.shell & "\n" &
-                          "nobody:x:65534:65534:Unmapped User:/:/usr/sbin/nologin\n")
-    c.file("/etc/group", "root:x:0:\nnobody:x:65534:\n")
+    c.ops.file("/etc/passwd", "root:x:0:0:Super User:" & userInfo.home & ":" & userInfo.shell & "\n" &
+                              "nobody:x:65534:65534:Unmapped User:/:/usr/sbin/nologin\n")
+    c.ops.file("/etc/group", "root:x:0:\nnobody:x:65534:\n")
   else:
     let gr = getgrgid(realGid)
     let groupName = if gr != nil: $gr.gr_name else: "user"
-    c.file("/etc/passwd",
+    c.ops.file("/etc/passwd",
       "root:x:0:0:Super User:/:/bin/sh\n" &
       userInfo.name & ":x:" & $c.targetUid & ":" & $c.targetGid & ":Normal User:" &
         userInfo.home & ":" & userInfo.shell & "\n" &
       "nobody:x:65534:65534:Unmapped User:/:/usr/sbin/nologin\n")
-    c.file("/etc/group", "root:x:0:\n" & groupName & ":x:" & $c.targetGid & ":\n" &
+    c.ops.file("/etc/group", "root:x:0:\n" & groupName & ":x:" & $c.targetGid & ":\n" &
                          "nobody:x:65534:\n")
-  c.file("/etc/machine-id",
-         readFile("/proc/sys/kernel/random/uuid").strip.replace("-", "") & "\n")
+  c.ops.file("/etc/machine-id",
+             readFile("/proc/sys/kernel/random/uuid").strip.replace("-", "") & "\n")
 
   if o.generateEtcHosts:
-    c.file("/etc/hosts", "127.0.0.1   localhost " & etcHostName & "\n" &
-                         "::1         localhost " & etcHostName & "\n")
+    c.ops.file("/etc/hosts", "127.0.0.1   localhost " & etcHostName & "\n" &
+                             "::1         localhost " & etcHostName & "\n")
 
   c.command = o.command
   if c.command.len == 0: c.command = @[userInfo.shell, "-l"]
