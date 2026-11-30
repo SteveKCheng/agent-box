@@ -95,19 +95,12 @@ proc roBind(self: var seq[Op], src: string, dest = "", optional = true) =
 proc rwBind(self: var seq[Op], src: string, dest = "", optional = true) =
   self.add Op(kind: opBind, src: src, dest: (if dest == "": src else: dest),
               optional: optional)
-proc devBind(self: var seq[Op], path: string, optional = true) =
-  self.add Op(kind: opBind, src: path, dest: path, devices: true, optional: optional)
-proc tmpfs(self: var seq[Op], dest: string, mode = UnixPermDefaultDir) =
-  self.add Op(kind: opTmpfs, dest: dest, tmpFsPerm: mode, size: -1)
-proc dir(self: var seq[Op], dest: string, mode = UnixPermDefaultDir) =
-  self.add Op(kind: opDir, dest: dest, dirPerm: mode)
-proc symlink(self: var seq[Op], target, dest: string) =
-  self.add Op(kind: opSymlink, target: target, dest: dest)
-proc file(self: var seq[Op], dest, content: string, mode = 0o444) =
+proc file(self: var seq[Op], dest, content: string, mode = UnixPermDefaultFile) =
   self.add Op(kind: opFile, dest: dest, content: content, fileMode: mode)
 
 proc addBasicDev(self: var seq[Op]) =
-  ## A minimal /dev that's required to run basic programs in Linux.
+  ## Add mount/filesystem operations to create a minimal /dev that is 
+  ## required to run basic programs in Linux.
   ##
   ## Works similarly to bwrap's --dev option, except that:
   ## 
@@ -130,10 +123,14 @@ proc addBasicDev(self: var seq[Op]) =
   ##   - /dev/tty
   ## See: https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap10.html
 
-  self.dir("/dev")
-  
-  for node in ["/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty"]:
-    self.devBind(node, optional = false)
+  proc symlink(self: var seq[Op], target, dest: string) =
+    self.add Op(kind: opSymlink, target: target, dest: dest)
+
+  # Create top-level directory
+  self.add Op(kind: opDir, dest: "/dev", dirPerm: UnixPermDefaultDir)
+
+  for path in ["/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty"]:
+    self.add Op(kind: opBind, src: path, dest: path, devices: true, optional: false)
 
   # Enable sandboxed programs to create pseudo-terminals
   self.add Op(kind: opDevpts, dest: "/dev/pts")

@@ -39,7 +39,7 @@ type
       target*: string
     of opFile:
       content*: string
-      fileMode*: int
+      fileMode*: UnixPerm
     of opProc, opDevpts, opMqueue:
       discard
 
@@ -254,7 +254,7 @@ proc applyOp*(op: var Op) =
   of opFile:
     createDir(op.dest.parentDir)
     writeFile(op.dest, op.content)
-    check(chmod(op.dest.cstring, Mode(op.fileMode)), "chmod", path=op.dest)
+    check(chmod(op.dest.cstring, Mode(op.fileMode.uint16.int)), "chmod", path=op.dest)
 
   of opProc:
     mountFs("proc", op.dest, MS_NOSUID or MS_NODEV or MS_NOEXEC)
