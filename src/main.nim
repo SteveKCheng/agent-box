@@ -439,6 +439,11 @@ proc buildConfig(progName: string, o: Options): Config =
   c.dir("/run/user/" & $c.targetUid)
   c.rwBind(o.workspace, userInfo.home, optional = false)
 
+  # Populate parameters for systemd-style parameter expansion when parsing manifests
+  let paramSubst = ParamSubst(home: "/" & userInfo.home.strip(chars={'/'}), 
+                              userName: userInfo.name,
+                              userId: c.targetUid)
+
   for inputFileId in low(o.manifests)..high(o.manifests):
     let manifestPath = o.manifests[inputFileId]
 
@@ -446,7 +451,7 @@ proc buildConfig(progName: string, o: Options): Config =
       inc errorCount
       reportInputFileError(progName, manifestPath, line, column, msg)
 
-    let items = parseManifest(manifestPath, onError)
+    let items = parseManifest(manifestPath, paramSubst, onError)
     c.ops.insert(items, pos = c.ops.len)
   
   if errorCount > 0:

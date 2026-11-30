@@ -144,3 +144,9 @@ proc finalizeUnixUserInfo*(realUid: Uid, userInfo: var UnixUserInfo, env: var se
   finalize(env, "HOME", resolvedHome, userInfo.home)
   finalize(env, "SHELL", resolvedShell, userInfo.shell)
   finalize(env, "LOGNAME", resolvedName, userInfo.name)
+
+## Data to support parameter substitution in the style of `systemd.unit(5)`
+type ParamSubst* = object
+    home*: string     ## %h: resolved home directory
+    userName*: string ## %u: Unix user name
+    userId*: Uid       ## %U: target UID of sandbox

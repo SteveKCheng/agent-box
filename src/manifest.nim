@@ -8,15 +8,15 @@ type
 
 const Whitespace = { ' ', '\t' }
 
-proc splitWhitespaceSeparatedFields(line: string): seq[string] =
+proc splitManifestFields(line: string, subst: ParamSubst): seq[string] =
   var fields: seq[string] 
   var currentString: string
   var isQuoted = false
 
   proc commitField() =
     if isQuoted or currentString != "":
-        fields.add(currentString)
-        isQuoted = false
+      fields.add(currentString)
+      isQuoted = false
     currentString = ""
 
   var i = 0
@@ -24,9 +24,20 @@ proc splitWhitespaceSeparatedFields(line: string): seq[string] =
   proc reportError(msg: string) {.noreturn.} =
     raise (ref ParseError)(msg: msg, column: i)
 
+  proc expand(subst: ParamSubst, c: char): string =
+    case c:
+    of 'h': subst.home
+    of 'U': $subst.userId
+    of 'u': subst.userName
+    of '%': "%"
+    else: reportError("invalid %-parameter")
+
   while i < line.len:
     let c = line[i]
     inc i
+
+    let hasNextChar = (i < line.len)
+    let d = if hasNextChar: line[i] else: '\0'
 
     if not isQuoted:
       if c in Whitespace:
@@ -35,12 +46,13 @@ proc splitWhitespaceSeparatedFields(line: string): seq[string] =
         if currentString != "": 
           reportError("quote cannot appear in the middle of a field without being quoted")
         isQuoted = true
+      elif c == '%':
+        currentString.add(subst.expand(d))
+        inc i
       else:
         currentString.add(c)
 
     else:
-      let hasNextChar = (i < line.len)
-      let d = if hasNextChar: line[i] else: '\0'
       case c:
         of '"': 
           inc i
@@ -64,6 +76,9 @@ proc splitWhitespaceSeparatedFields(line: string): seq[string] =
             currentString.add(e)
           else:
             reportError("invalid character escape")
+        of '%':
+          currentString.add(subst.expand(d))
+          inc i
         else:
           currentString.add(c)
 
@@ -258,13 +273,13 @@ proc parseManifestEntry(baseDir: string, fields: seq[string]): Op =
 ## A procedure that is invoked on errors encountered while parsing a manifest
 type ManifestErrorProc* = proc (line: int, column: int, msg: string)
 
-proc parseManifest*(manifestPath: string, onError: ManifestErrorProc): seq[Op] =
+proc parseManifest*(manifestPath: string, subst: ParamSubst, onError: ManifestErrorProc): seq[Op] =
   let baseDir = os.absolutePath(manifestPath).parentDir
   var items = newSeq[Op]()
 
   for (row, line) in configLines2(manifestPath):
     try:
-      let fields = splitWhitespaceSeparatedFields(line)
+      let fields = splitManifestFields(line, subst)
       items.add(parseManifestEntry(baseDir, fields))
 
     except ParseError as e:
