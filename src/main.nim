@@ -438,7 +438,8 @@ proc buildConfig(progName: string, o: Options): Config =
   # Populate parameters for systemd-style parameter expansion when parsing manifests
   let paramSubst = ParamSubst(home: "/" & userInfo.home.strip(chars={'/'}), 
                               userName: userInfo.name,
-                              userId: c.targetUid)
+                              userId: c.targetUid,
+                              tmpDir: "/" & userInfo.tmpDir.strip(chars={'/'}))
 
   for inputFileId in low(o.manifests)..high(o.manifests):
     let manifestPath = o.manifests[inputFileId]

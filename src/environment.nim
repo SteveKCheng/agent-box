@@ -160,4 +160,5 @@ proc finalizeUnixUserInfo*(realUid: Uid, userInfo: var UnixUserInfo, env: var se
 type ParamSubst* = object
     home*: string     ## %h: resolved home directory
     userName*: string ## %u: Unix user name
-    userId*: Uid       ## %U: target UID of sandbox
+    userId*: Uid      ## %U: target UID of sandbox
+    tmpDir*: string   ## %T: directory for temporary files, same as TMPDIR

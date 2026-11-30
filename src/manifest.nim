@@ -27,6 +27,7 @@ proc splitManifestFields(line: string, subst: ParamSubst): seq[string] =
   proc expand(subst: ParamSubst, c: char): string =
     case c:
     of 'h': subst.home
+    of 'T': subst.tmpDir
     of 'U': $subst.userId
     of 'u': subst.userName
     of '%': "%"
