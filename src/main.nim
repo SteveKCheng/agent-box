@@ -521,7 +521,7 @@ proc setUpSandbox(c: var Config) =
     writeProcFile("/proc/sys/net/ipv4/ping_group_range", "0 0")
 
   # Don't propagate our mounts back to the host
-  check(mount(nil, "/", nil, MS_SLAVE or MS_REC, nil), "mount", "turning / into a slave mount")
+  check(mount(nil, "/", nil, MS_SLAVE or MS_REC, nil), "mount", "setting as slave mount", path="/")
 
   # Prepare to set up filesystem while host's filesystem is visible
   var errorCount = 0
@@ -545,21 +545,24 @@ proc setUpSandbox(c: var Config) =
   check(syscall(SYS_pivot_root, ".".cstring, ".old-root".cstring), "pivot_root")
   setCurrentDir("/")
 
-  # Set up /proc
+  # Set up /proc.  For technical reasons this must be done before unmounting /.old-root below.
   c.procOp.applyOp()
 
-  for op in c.ops.mitems: op.applyOp()
-
-  # proc can only be mounted while a fully visible proc is still there,
-  # so the old root goes away only now
+  # Umount "/.old-root" now so that it cannot interfere with any of the user's destination paths.
   check(umount2("/.old-root", MNT_DETACH), "umount2", "unmount old root")
   removeDir("/.old-root")
+
+  # Apply the user's mount operations.
+  for op in c.ops.mitems: op.applyOp()
+
+  # Lock the new root filesystem to read-only
   check(mount(nil, "/", nil, MS_REMOUNT or MS_BIND or MS_RDONLY or MS_NOSUID or MS_NODEV,
               nil), "mount", "re-mounting as read-only", path="/")
 
   # ns2: the target user, with all mounts locked (see the top of this file)
   check(unshare(CLONE_NEWUSER or CLONE_NEWNS), "unshare", "ns2")
   mapIds(c.targetUid, 0, c.targetGid, 0)
+
   # No typing into the user's terminal (see process.nim)
   blockTerminalInjection()
 
