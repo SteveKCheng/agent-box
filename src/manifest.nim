@@ -1,4 +1,5 @@
 import std/[os, strutils, strformat, parseutils]
+import ./environment
 import ./mount
 
 type
@@ -71,15 +72,6 @@ proc splitWhitespaceSeparatedFields(line: string): seq[string] =
 
   commitField()
   return fields
-
-iterator configLines2*(path: string): tuple[row: int, line: string] =
-  ## Non-empty lines, with whitespace trimmed, that aren't comments.
-  var row = 0
-  for rawLine in lines(path):
-    inc row
-    let line = rawLine.strip(chars=Whitespace)
-    if line.len > 0 and not line.startsWith('#'):
-      yield (row, line)
 
 func makeAbsolute(baseDir: string, path: string): string = 
   if os.isAbsolute(path): path else: baseDir / path
