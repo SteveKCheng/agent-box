@@ -15,7 +15,7 @@ on_tty() { TERM=dumb script -q -c "$1" /dev/null < /dev/null | tr -d '\r'; }
 # TIOCSTI, TIOCLINUX, the same with high bits set (which the kernel
 # ignores), and TIOCGWINSZ, which should still work
 requests="0x5412 0x541c 0xffffffff00005412 0x10000541c 0x5413"
-out=$(on_tty "../agent-box --workspace $ws -m base.paths --ro-bind $check_prog -- \
+out=$(on_tty "../agent-box -m base.paths --ro-bind $check_prog -- \
               $check_prog $requests")
 echo "$out"; echo
 check_match "TIOCSTI: refused" '^0x5412: Operation not permitted$' "$out"

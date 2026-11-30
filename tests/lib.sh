@@ -5,13 +5,15 @@
 # status 1 if any check failed.
 
 failures=0
-ws=$PWD/workspace
+
+# This workspace must be consistent with the setting in base.paths
+ws="$PWD/workspace"
 mkdir -p "$ws" scratch
 
 # Usage: box [agent-box options...] -- COMMAND...
 # Runs agent-box with the workspace and the host's programs (base.paths).
 box() {
-  ../agent-box --workspace "$ws" -m base.paths "$@"
+  ../agent-box -m base.paths "$@"
 }
 
 _report() {   # DESCRIPTION OK? EXPECTED ACTUAL

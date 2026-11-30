@@ -12,7 +12,7 @@ rm -f "$ws"/log
 svc='trap "echo got TERM >> ~/log; sleep 2; echo shutdown done >> ~/log; exit 0" TERM
      sleep 1000 & echo started >> ~/log; while :; do sleep 0.1; done'
 # Not a process group leader (no job control in scripts), so setsid doesn't fork
-setsid ../agent-box --workspace "$ws" -m base.paths "$@" -- /bin/bash -c "$svc" &
+setsid ../agent-box -m base.paths "$@" -- /bin/bash -c "$svc" &
 pid=$!
 sleep 0.5
 echo "process tree: $(ps -o args= --ppid "$pid" -p "$pid" | cut -c1-40 | paste -sd'|')"

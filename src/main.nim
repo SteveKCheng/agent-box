@@ -237,8 +237,6 @@ Usage: agent-box [OPTIONS] [--] [program args...]
   -N, --share-net            Share the network with the host, or outer sandbox.
   -H, --generate-etc-hosts   Generate the file /etc/hosts with the configured
                              host name of the sandbox.
-      --workspace DIR        Directory mounted as the home directory
-                             (default: /var/sandboxes/default-workspace)
       --no-init              Run the program itself as PID 1
       --stop-timeout SECONDS When the program exits, how long to wait for
                              other processes in the sandbox to exit after
@@ -257,7 +255,7 @@ the init itself.
 
 ## Command-line options as parsed by `parseCommandLine`.
 type Options = object
-  hostName, workspace: string
+  hostName: string
   root, shareNet, generateEtcHosts, dryRun, noInit, noPidNs: bool
   envFiles, manifests: seq[string]
   envSettings: seq[EnvSetting]
@@ -268,7 +266,6 @@ type Options = object
 
 proc parseCommandLine(progName: string, args: seq[string], showUsage: out bool): Options =
   ## Parse command-line arguments into a new instance `Options`.
-  result.workspace = "/var/sandboxes/default-workspace"
   result.stopTimeout = 5
 
   showUsage = false
@@ -349,7 +346,6 @@ proc parseCommandLine(progName: string, args: seq[string], showUsage: out bool):
     of "-h", "--host-name": result.hostName = value()
     of "-H", "--generate-etc-hosts": result.generateEtcHosts = true
     of "-N", "--share-net": result.shareNet = true
-    of "--workspace": result.workspace = value()
     of "--stop-timeout":
       let v = value()
       if not hasConsumedValue: break
@@ -434,7 +430,6 @@ proc buildConfig(progName: string, o: Options): Config =
   c.addBasicDev()
 
   c.tmpfs("/tmp", UnixPermTempDir)
-  c.rwBind(o.workspace, userInfo.home, optional = false)
 
   # Populate parameters for systemd-style parameter expansion when parsing manifests
   let paramSubst = ParamSubst(home: "/" & userInfo.home.strip(chars={'/'}), 

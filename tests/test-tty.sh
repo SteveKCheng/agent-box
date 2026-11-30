@@ -6,7 +6,7 @@ set -eu
 cd "$(dirname -- "$0")"
 . ./lib.sh
 
-box="$PWD/../agent-box --workspace $ws -m $PWD/base.paths"
+box="$PWD/../agent-box -m $PWD/base.paths"
 [ -x suspend_group ] || { echo >&2 "$0: $PWD/suspend_group is not built"; exit 2; }
 
 # What the user types: a line or a control key, then a pause for the

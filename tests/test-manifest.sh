@@ -77,10 +77,10 @@ echo "=== submounts.paths (host mounts are locked in the sandbox's user namespac
 # in the sandbox's (nested) user namespace, as the host's mounts are
 sub_out=$(unshare -Urm /bin/sh -c '
   mount -t tmpfs none scratch/subm/m && echo inner > scratch/subm/m/inner &&
-  ../agent-box --workspace "$1" -m base.paths -m manifests/submounts.paths -- /bin/sh -c "
+  ../agent-box -m base.paths -m manifests/submounts.paths -- /bin/sh -c "
     echo \$(cat /t/whole/m/inner) \$(cat /t/c/m/inner) \$(cat /t/c/outer)
     touch /t/c/m/new 2>/dev/null && echo written || echo denied
-  " 2>&1' sh "$ws" 2>&1)
+  " 2>&1' 2>&1)
 check "submounts included, recursively read-only" $'inner inner outer\ndenied' "$sub_out"
 
 echo "=== tmpfs-dir.paths"

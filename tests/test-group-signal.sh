@@ -14,7 +14,7 @@ cmd='n=0; trap "n=\$((n+1))" USR1; kill -USR1 0
 counts() {   # agent-box command line, up to the program
   for i in 1 2 3 4 5 6 7 8; do
     # Its own session, so that kill(0) reaches nothing of ours
-    setsid -w "$@" --workspace "$ws" -m base.paths -- /bin/bash -c "$cmd"
+    setsid -w "$@" -m base.paths -- /bin/bash -c "$cmd"
   done | sort | uniq -c | sed 's/^ *\([0-9]*\) \(.*\)/\2 time(s): \1 run(s)/' | paste -sd,
 }
 check "with the init: received once"    "1 time(s): 8 run(s)" "$(counts ../agent-box)"

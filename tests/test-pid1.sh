@@ -12,7 +12,7 @@ cd "$(dirname -- "$0")"
 rm -f "$ws"/log
 svc='trap "echo got TERM >> ~/log; sleep 2; echo shutdown done >> ~/log; exit 0" TERM
      sleep 1000 & echo started >> ~/log; while :; do sleep 0.1; done'
-setsid unshare -Urpf --mount-proc ../agent-box --workspace "$ws" -m base.paths -- /bin/bash -c "$svc" &
+setsid unshare -Urpf --mount-proc ../agent-box -m base.paths -- /bin/bash -c "$svc" &
 outer=$!
 sleep 0.5
 main=$(pgrep -P "$outer")     # PID 1 of the namespace, as seen from outside

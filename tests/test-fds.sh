@@ -8,7 +8,7 @@ cd "$(dirname -- "$0")"
 . ./lib.sh
 # Not the box function from lib.sh: in a pipeline or in the background, a
 # function runs in a subshell, which would itself keep the descriptors open
-box=(../agent-box --workspace "$ws" -m base.paths "$@")
+box=(../agent-box -m base.paths "$@")
 
 echo "=== a reader sees EOF when the command closes its output"
 start=$(now)
