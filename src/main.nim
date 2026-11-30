@@ -434,9 +434,6 @@ proc buildConfig(progName: string, o: Options): Config =
   c.addBasicDev()
 
   c.tmpfs("/tmp", UnixPermTempDir)
-  c.tmpfs("/run")
-  c.dir("/run/lock")
-  c.dir("/run/user/" & $c.targetUid)
   c.rwBind(o.workspace, userInfo.home, optional = false)
 
   # Populate parameters for systemd-style parameter expansion when parsing manifests

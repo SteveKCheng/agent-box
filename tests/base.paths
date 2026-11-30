@@ -1,6 +1,11 @@
 # These paths used to be hard-coded into agent-box
 ro /sys
 dir /var
+
+tmpfs /run
+dir /run/lock
+dir /run/user/%U
+
 symlink ../run /var/run
 symlink ../run/lock /var/lock
 symlink ../tmp /var/tmp
