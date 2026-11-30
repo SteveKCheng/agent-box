@@ -526,7 +526,7 @@ proc setUpSandbox(c: var Config) =
   var errorCount = 0
   for op in c.ops.mitems:
     try:
-      if op.kind == opBind: op.openBindSource()
+      op.prepare()
     except SandboxError as e:
       inc errorCount
       reportSandboxError(c.progName, e[])

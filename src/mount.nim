@@ -118,10 +118,19 @@ proc createBindSource(op: Op): BindSource =
 
   return BindSource(fd: fd)
 
-proc openBindSource*(op: var Op) =
-  let b = createBindSource(op)
-  op.bindSource = new BindSource
-  op.bindSource[] = b
+proc prepare*(op: var Op) =
+  ## Prepare to execute operations for the mount namespace, when the original root
+  ## filesystem is still available. 
+  ## 
+  ## In particular, for [OpKind.opBind], file descriptors to the source paths need
+  ## to be opened, before pivoting the root filesystem.  [applyOp], which is executed
+  ## after pivoting, requires this procedure to be called first so that it can still
+  ## access the source paths from the original root filesystem.
+
+  if op.kind == OpKind.opBind:
+    let b = createBindSource(op)
+    op.bindSource = new BindSource
+    op.bindSource[] = b
 
 proc mountFs*(fstype, dest: string, flags: int, data = "") =
   createDir(dest)
