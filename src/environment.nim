@@ -56,11 +56,16 @@ proc tryAddEnvSetting*(env: var seq[EnvSetting], s: string): bool =
 ## 
 ## The real user's name from the host's user database is not read at all;
 ## putting it in the sandbox may violate the user's privacy.
-## 
+##
+## Some members are not "user information" but are present in this object
+## since they may be extracted from environment variables at the same time
+## as the other user-info-related variables.
+
 type UnixUserInfo* = object
   home*: string     ## home directory
   shell*: string    ## preferred log-in shell
   name*: string     ## Unix name of the user
+  tmpDir*: string   ## temporary dir (can be overriden as TMPDIR by the user)
 
 proc buildEnvironmentConfig*(progName: string, 
                              envFiles: seq[string],
@@ -104,6 +109,7 @@ proc buildEnvironmentConfig*(progName: string,
       of "HOME": userInfo.home = entry.value
       of "SHELL": userInfo.shell = entry.value
       of "LOGNAME": userInfo.name = entry.value
+      of "TMPDIR": userInfo.tmpDir = entry.value
 
   return env
 
@@ -135,6 +141,11 @@ proc finalizeUnixUserInfo*(realUid: Uid, userInfo: var UnixUserInfo, env: var se
     elif pw != nil: $pw.pw_shell
     else: getEnv("SHELL")
   if resolvedShell == "": resolvedShell = "/bin/sh" # POSIX default; assume it has been mounted
+
+  if userInfo.tmpDir == "":
+    userInfo.tmpDir = "/tmp"
+  elif not isAbsolute(userInfo.tmpDir):
+    raiseProgramError(ExitCode.invalidTmpDir, "TMPDIR directory must be an absolute path")
 
   # Set HOME, SHELL, LOGNAME unless the user explicitly specified them
   proc finalize(env: var seq[EnvSetting], envName: string, resolved: string, output: var string) =

@@ -31,6 +31,8 @@ type
     of opDir:
       dirPerm*: UnixPerm
     of opTmpfs:
+      ## Ignore the request if dest exists.  Used internally for implicit creation of TMPDIR.
+      tmpfsOptional: bool
       tmpfsPerm*: UnixPerm
       size*: int64      ## limit on size tmpfs enforced by mount option; -1 means not limited
     of opSymlink:
@@ -234,6 +236,13 @@ proc applyOp*(op: var Op) =
     createDir(op.dest)
 
   of opTmpfs:
+    if op.tmpfsOptional:
+      var st: Stat
+      let status = stat(op.dest.cstring, st)
+      if status == 0: return
+      if errno != ENOENT:
+        check(status, "stat", "checking if destination already exists", path=op.dest)
+
     var mountStr = "mode=0" & $op.tmpFsPerm
     if op.size >= 0: mountStr.add(fmt",size={op.size}")
     mountFs("tmpfs", op.dest, MS_NOSUID or MS_NODEV, mountStr)

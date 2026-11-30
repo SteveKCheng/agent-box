@@ -432,7 +432,8 @@ proc buildConfig(progName: string, o: Options): Config =
 
   c.ops.addBasicDev()
 
-  c.ops.tmpfs("/tmp", UnixPermTempDir)
+  # Implicitly add TMPDIR if user did not specify one
+  c.ops.add Op(kind: opTmpfs, dest: userInfo.tmpDir, tmpFsPerm: UnixPermTempDir, size: -1)
 
   # Populate parameters for systemd-style parameter expansion when parsing manifests
   let paramSubst = ParamSubst(home: "/" & userInfo.home.strip(chars={'/'}), 

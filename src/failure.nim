@@ -81,6 +81,7 @@ type ExitCode* = enum
   manifestError = 2,          ## Problem with parsing manifest files
   mountError = 3,             ## Problem with setting up the mount/filesystem namespace
   invalidHome = 4,            ## Home directory is invalid
+  invalidTmpDir = 5,          ## Temporary directory is invalid
   unspecifiedError = 10       ## Some error that has not been categorized
 
 ## Generic error to quit the agent-box program after other errors have been
