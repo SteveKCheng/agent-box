@@ -76,6 +76,7 @@ import ./manifest
 ## The internal configuration is semantically separate from the front-end options.
 type Config = object
     progName: string
+    procOp: Op                    # operation to set up /proc
     ops: seq[Op]
     env: seq[EnvSetting]
     command: seq[string]          # arguments vector to program to exec
@@ -422,11 +423,13 @@ proc buildConfig(progName: string, o: Options): Config =
     etcHostName = o.hostName
     c.hostName = etcHostName
 
-  if c.pidNs:
-    c.ops.add Op(kind: opProc, dest: "/proc")
-  else:
-    # A new proc instance needs a new PID namespace: use the host's
-    c.ops.rwBind("/proc", optional = false)
+  # /proc is special: the sandbox needs the host's /proc to be visible even
+  # to mount a new /proc.  Also, when not creating a PID namespace, the sandbox
+  # cannot mount a new /proc but must bind the host's /proc.
+  c.procOp = if c.pidNs: Op(kind: opProc, dest: "/proc")
+             else:       Op(kind: opBind, src: "/proc", dest: "/proc",
+                            readOnly: false, optional: false)
+
   c.ops.addBasicDev()
 
   c.ops.tmpfs("/tmp", UnixPermTempDir)
@@ -520,6 +523,7 @@ proc setUpSandbox(c: var Config) =
   # Don't propagate our mounts back to the host
   check(mount(nil, "/", nil, MS_SLAVE or MS_REC, nil), "mount", "turning / into a slave mount")
 
+  # Prepare to set up filesystem while host's filesystem is visible
   var errorCount = 0
   for op in c.ops.mitems:
     try:
@@ -530,23 +534,28 @@ proc setUpSandbox(c: var Config) =
   if errorCount > 0:
     raiseProgramError(ExitCode.mountError, "stopping after encountering errors in setting up filesystem")
 
+  c.procOp.prepare()
+
   # New root on a tmpfs. We put it over /tmp, which hides the host's /tmp,
   # but bind sources have already been opened above.
   let origCwd = getCurrentDir()
   mountFs("tmpfs", "/tmp", MS_NOSUID or MS_NODEV, "mode=0755")
   setCurrentDir("/tmp")
-  createDir(".oldroot")
-  check(syscall(SYS_pivot_root, ".".cstring, ".oldroot".cstring), "pivot_root")
+  createDir(".old-root")
+  check(syscall(SYS_pivot_root, ".".cstring, ".old-root".cstring), "pivot_root")
   setCurrentDir("/")
+
+  # Set up /proc
+  c.procOp.applyOp()
 
   for op in c.ops.mitems: op.applyOp()
 
   # proc can only be mounted while a fully visible proc is still there,
   # so the old root goes away only now
-  check(umount2("/.oldroot", MNT_DETACH), "umount2", "unmount old root")
-  removeDir("/.oldroot")
+  check(umount2("/.old-root", MNT_DETACH), "umount2", "unmount old root")
+  removeDir("/.old-root")
   check(mount(nil, "/", nil, MS_REMOUNT or MS_BIND or MS_RDONLY or MS_NOSUID or MS_NODEV,
-              nil), "mount", "re-mounting / as read-only")
+              nil), "mount", "re-mounting as read-only", path="/")
 
   # ns2: the target user, with all mounts locked (see the top of this file)
   check(unshare(CLONE_NEWUSER or CLONE_NEWNS), "unshare", "ns2")
