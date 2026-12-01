@@ -28,8 +28,15 @@ proc tryAddEnvSetting*(env: var seq[EnvSetting], s: string): bool =
   let name = if eq < 0: s else: s[0 ..< eq]
   if not isValidEnvName(name):
     return false
-  if eq >= 0: env.add (name, s[eq + 1 .. ^1])
-  elif existsEnv(name): env.add (name, getEnv(name))
+
+  # Take any explicit value from the user
+  if eq >= 0:
+    env.add (name, s[eq + 1 .. ^1])
+
+  # Pass through the variable's inherited value.
+  elif existsEnv(name):
+    env.add (name, getEnv(name))
+
   return true
 
 ## Basic information about the Unix user to be constructed in the sandbox.
@@ -104,6 +111,8 @@ proc buildEnvironmentConfig*(progName: string,
   # Environment settings from command-line options override those in files
   env.add(envOverrides)
 
+  # Scan all environment variable settings for the user's desired values 
+  # for certain members of UnixUserInfo.
   userInfo = default(UnixUserInfo)
   for entry in env:
     case entry.name:

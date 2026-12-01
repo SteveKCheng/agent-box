@@ -391,9 +391,9 @@ proc generateUserDatabase(ops: var seq[Op], targetUid: Uid, targetGid: Gid, user
   assert userInfo.shell.len != 0
 
   if targetUid == 0:
-    ops.file("/etc/passwd", "root:x:0:0:Super User:" & userInfo.home & ":" & userInfo.shell & "\n" &
+    ops.file("/etc/passwd", userInfo.userName & ":x:0:0:Super User:" & userInfo.home & ":" & userInfo.shell & "\n" &
                             "nobody:x:65534:65534:Unmapped User:/:/usr/sbin/nologin\n")
-    ops.file("/etc/group", "root:x:0:\n" &
+    ops.file("/etc/group", userInfo.groupName & ":x:0:\n" &
                            "nobody:x:65534:\n")
   else:
     assert userInfo.groupName.len != 0
@@ -429,8 +429,10 @@ proc buildConfig(progName: string, o: Options): Config =
   var userInfo: UnixUserInfo
   c.env = buildEnvironmentConfig(progName, o.envFiles, o.envSettings, userInfo, errorCount)
 
-  if o.root:
-    userInfo.userName = "root"  # FIXME this should not override user's explicitly-specified LOGNAME
+  # "fake root" gets different defaults for the Unix user and group name.
+  # The user can still override LOGNAME.
+  if o.root: 
+    if userInfo.userName == "": userInfo.userName = "root"
     userInfo.groupName = "root"
 
   finalizeUnixUserInfo(realUid, realGid, userInfo, c.env)
