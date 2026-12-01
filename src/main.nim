@@ -389,21 +389,32 @@ proc generateUserDatabase(ops: var seq[Op], targetUid: Uid, targetGid: Gid, user
 
   assert userInfo.home.len != 0
   assert userInfo.shell.len != 0
+  assert userInfo.userName.len != 0
+  assert userInfo.groupName.len != 0
 
-  if targetUid == 0:
-    ops.file("/etc/passwd", userInfo.userName & ":x:0:0:Super User:" & userInfo.home & ":" & userInfo.shell & "\n" &
-                            "nobody:x:65534:65534:Unmapped User:/:/usr/sbin/nologin\n")
-    ops.file("/etc/group", userInfo.groupName & ":x:0:\n" &
-                           "nobody:x:65534:\n")
-  else:
-    assert userInfo.groupName.len != 0
-    ops.file("/etc/passwd",
-      "root:x:0:0:Super User:/:/bin/sh\n" &
-      userInfo.userName & ":x:" & $targetUid & ":" & $targetGid & ":Normal User:" &
-        userInfo.home & ":" & userInfo.shell & "\n" &
-      "nobody:x:65534:65534:Unmapped User:/:/usr/sbin/nologin\n")
-    ops.file("/etc/group", "root:x:0:\n" & userInfo.groupName & ":x:" & $targetGid & ":\n" &
-                           "nobody:x:65534:\n")
+  var passwdContents = ""
+  var groupContents = ""
+
+  # Add entry for the root UID/GID for compatibility with applications that assume
+  # UID=0 and GID=0 are mapped to "root", even though the "root" user does not exist 
+  # in the final sandbox.  We omit this entry in the perverse case where a non-zero
+  # UID/GID is called called "root".
+  if targetUid != 0:
+    if userInfo.userName != "root": passwdContents = "root:x:0:0:Super User:/:/bin/sh\n"
+    if userInfo.groupName != "root": groupContents = "root:x:0:\n"
+
+  # Add the main entry for the sandbox user.
+  let userDescription = if targetUid == 0: "Super User" else: "Normal User"
+  passwdContents.add(userInfo.userName & ":x:" & $targetUid & ":" & $targetGid & ":" &
+                     userDescription & ":" & userInfo.home & ":" & userInfo.shell & "\n")
+  groupContents.add(userInfo.groupName & ":x:" & $targetGid & ":\n")
+
+  # Add the entry for a foreign user/group from a filesystem bind-mount.
+  passwdContents.add("nobody:x:65534:65534:Unmapped User:/:/sbin/nologin\n")
+  groupContents.add("nobody:x:65534:\n")
+
+  ops.file("/etc/passwd", passwdContents)
+  ops.file("/etc/group", groupContents)
 
 proc buildConfig(progName: string, o: Options): Config =
   var c: Config
