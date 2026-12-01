@@ -79,6 +79,7 @@ const
   IFF_UP* = 1
 
   O_DIRECTORY* = cint(0o200000)
+  O_NOFOLLOW* = cint(0o400000)
 
 var
   SYS_clone* {.importc, header: "<sys/syscall.h>".}: clong
@@ -147,6 +148,8 @@ proc readlinkat*(dirfd: cint, pathname: string, target: out string): cint =
   return len
 
 proc openat*(dirfd: cint, pathname: cstring, flags: cint): cint {.importc, header: "<fcntl.h>".}
+proc mkdirat*(dirfd: cint, pathname: cstring, mode: Mode): cint {.importc, header: "<sys/stat.h>".}
+proc fstatat*(dirfd: cint, pathname: cstring, buf: var Stat, flags: cint): cint {.importc, header: "<sys/stat.h>".}
 proc fdopendir*(dirfd: cint): ptr posix.DIR {.importc, header: "<dirent.h>", sideEffect.}
 
 export Sigaction
