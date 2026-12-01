@@ -49,9 +49,10 @@ proc splitLast*(path: string): tuple[dir, name: string] =
   ## Split `path` into the directory containing the last step, and the name of
   ## the last step, without interpreting `..` or symbolic links.
   ##
-  ## Unlike `os.splitPath`/`os.parentDir`, this does not normalize; `dir` is
-  ## a prefix of `path` that the kernel resolves the same way as it would within
-  ## the whole path.  Trailing slashes are ignored.  `dir` is "." when there is
+  ## Unlike `os.parentDir`, this does not normalize; `dir` is a prefix of
+  ## `path` that the kernel resolves the same way as it would within the
+  ## whole path.  `os.splitPath` does not normalize either, but this differs
+  ## from it in that trailing slashes are ignored, `dir` is "." when there is
   ## no slash, and "/" for a step at the root.
   ##
   ## The last step must be a name: raises SandboxError (EINVAL) if it is
