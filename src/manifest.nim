@@ -90,7 +90,25 @@ proc splitManifestFields(line: string, subst: ParamSubst): seq[string] =
   return fields
 
 func makeAbsolute(baseDir: string, path: string): string = 
-  if os.isAbsolute(path): path else: baseDir / path
+  ## Ensure a path is absolute.
+  ## 
+  ## `baseDir` is assumed to be an absolute path.
+  ## 
+  ## The built-in `/` operator in Nim for paths calls [joinPath], which 
+  ## lexically reduces any path steps of `..`.  That is incorrect if a
+  ## step involves a symlink.  Therefore this function always does straight 
+  ## concatenation of `baseDir` and `path`, whenever `path` is relative.  
+  ## 
+  ## When the returned path is later opened by the Linux kernel, 
+  ## it will be properly resolved according to the standard and conventional
+  ## algorithm.
+  ## 
+  ## If `path` is already absolute, this function passes it out unchanged.
+  ## 
+  ## Here, by “absolute path” we mean only a path that is rooted, i.e. begins
+  ## with `/`.  There may be intermediate path steps of `..` which have
+  ## not been reduced.
+  if os.isAbsolute(path): path else: baseDir & "/" & path
 
 proc tryParseEnum[T: enum](input: string, value: out T): bool =
   ## Compare the input string to the string representation of the values of
@@ -275,7 +293,22 @@ proc parseManifestEntry(baseDir: string, fields: seq[string]): Op =
 type ManifestErrorProc* = proc (line: int, column: int, msg: string)
 
 proc parseManifest*(manifestPath: string, subst: ParamSubst, onError: ManifestErrorProc): seq[Op] =
-  let baseDir = os.absolutePath(manifestPath).parentDir
+  ## Parse a file in the manifest format of agent-box, into a sequence of
+  ## filesystem/mount operations for setting up the sandbox.
+
+  # Take the ‘real path’ (as in POSIX `realpath(3)`) of the *parent directory* 
+  # that the manifest lives in.  os.absolutePath reduces path steps of ".."
+  # purely lexically, so it is wrong when a step involves a symlink. 
+  #
+  # One could argue for taking the ‘real path’ of the manifest file path itself, 
+  # but traditionally, similar facilities in other programs like `#include` directives
+  # in C compilers are resolved based on the path of the parent directory,
+  # not that of the current file.
+  #
+  # Note that os.splitPath operates purely lexically.
+  let (origBaseDir, _) = os.splitPath(manifestPath)
+  let baseDir = os.expandFilename(if origBaseDir == "": "." else: origBaseDir)
+  
   var items = newSeq[Op]()
 
   for (row, line) in configLines2(manifestPath):
