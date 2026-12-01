@@ -69,6 +69,7 @@ import ./environment
 import ./failure
 import ./mount
 import ./manifest
+import ./fs_utils
 
 ## Internal configuration of agent-box.
 ## 
@@ -568,7 +569,7 @@ proc setUpSandbox(c: var Config) =
   let origCwd = getCurrentDir()
   mountFs("tmpfs", "/tmp", MS_NOSUID or MS_NODEV, "mode=0755")
   setCurrentDir("/tmp")
-  createDir(".old-root")
+  ensureDir(".old-root")
   check(syscall(SYS_pivot_root, ".".cstring, ".old-root".cstring), "pivot_root")
   setCurrentDir("/")
 

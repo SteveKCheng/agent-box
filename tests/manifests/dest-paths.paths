@@ -1,0 +1,7 @@
+# ".." in a destination is resolved by the kernel, after following symlinks:
+# /t/link/.. is /t/a, not /t
+dir /t/a/b
+symlink /t/a/b /t/link
+dir /t/link/../made
+# The bind needs a new parent directory: /t/a/new, not /t/new
+ro ../scratch/tree/a.txt /t/link/../new/a.txt

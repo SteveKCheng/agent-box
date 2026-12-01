@@ -90,6 +90,19 @@ check "tmpfs: writable" "x" "$(run $m 'echo x > /t/tmp/f && cat /t/tmp/f')"
 check "dir: created" "yes" "$(run $m '[ -d /t/dir ] && echo yes')"
 check "bind inside an earlier tmpfs" "$tree_ls" "$(run $m '/bin/ls /t/tmp/inner')"
 
+echo "=== dest-paths.paths"
+m=dest-paths.paths
+check "..: after following a symlink, for dir" "yes no" \
+      "$(run $m 'echo $([ -d /t/a/made ] && echo yes || echo no) $([ -e /t/made ] && echo yes || echo no)')"
+check "..: after following a symlink, for a bind" "alpha" "$(run $m 'cat /t/a/new/a.txt')"
+
+echo "=== dest-errors.paths"
+m=dest-errors.paths
+err_out=$(run $m 'echo ran') && rc=0 || rc=$?
+check "path step not a directory: reported" \
+      "../agent-box: -: error: Not a directory: opening directory: /t/file" "$err_out"
+check "path step not a directory: exit status" 10 "$rc"
+
 echo "=== errors.paths"
 m=errors.paths
 err_out=$(run $m 'echo ran') && rc=0 || rc=$?

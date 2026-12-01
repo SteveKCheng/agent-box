@@ -1,5 +1,6 @@
 import std/[os, posix, strformat, strutils]
 import ./failure
+import ./fs_utils
 import ./linux
 
 # ------------------------------------------------------------- Sandbox plan
@@ -131,7 +132,7 @@ proc prepare*(op: var Op) =
     op.bindSource[] = b
 
 proc mountFs*(fstype, dest: string, flags: int, data = "") =
-  createDir(dest)
+  ensureDir(dest)
   check(mount(fstype.cstring, dest.cstring, fstype.cstring, culong(flags),
               if data == "": nil else: data.cstring),
         "mount", fstype, path=dest)
@@ -150,8 +151,13 @@ proc bindSingleSourceToPath(srcFd: cint, srcPath, destPath: string, readOnly, de
   var st: Stat
   check(fstat(srcFd, st), "fstat", path=srcPath)
 
-  # Ensure ancestor directories created
-  createDir(destPath.parentDir)
+  # Ensure ancestor directories created, and the destination itself if it is a
+  # directory.  (Splitting off the last step is not done for a directory, so that
+  # the destination can be "/", which has no last step.)
+  if posix.S_ISDIR(st.st_mode):
+    ensureDir(destPath)
+  else:
+    ensureDir(splitLast(destPath).dir)
 
   # This procedure only reads a symbolic link if it had not been followed by the
   # kernel, through the system call open_tree or openat, i.e. this branch can
@@ -164,10 +170,8 @@ proc bindSingleSourceToPath(srcFd: cint, srcPath, destPath: string, readOnly, de
     createSymlink(symlinkTarget, destPath)
     return
 
-  # Create the mount point for the directory/file to mount
-  if posix.S_ISDIR(st.st_mode):
-    createDir(destPath)
-  elif not fileExists(destPath):
+  # Create the mount point for a file to mount
+  if not posix.S_ISDIR(st.st_mode) and not fileExists(destPath):
     let emptyFileFd = check(posix.open(destPath.cstring, O_WRONLY or O_CREAT or O_CLOEXEC, 0o644),
                             "open", "creating mount point", path=destPath)
     discard posix.close(emptyFileFd)
@@ -228,7 +232,7 @@ proc applyOp*(op: var Op) =
         let fileName = cast[cstring](addr dirEntry.d_name)
         if fileName == "." or fileName == "..": continue
         let srcPath = op.src / $fileName
-        let destPath = op.dest / $fileName
+        let destPath = op.dest & "/" & $fileName   # not `/`, which normalizes lexically
 
         # Open the actual file or subdirectory to mount it.
         #
@@ -252,7 +256,7 @@ proc applyOp*(op: var Op) =
       bindSingleSourceToPath(bindSource.fd, op.src, op.dest, op.readOnly, op.devices)
 
   of opDir:
-    createDir(op.dest)
+    ensureDir(op.dest)
 
   of opTmpfs:
     var mountStr = "mode=0" & $op.tmpFsPerm
@@ -260,11 +264,11 @@ proc applyOp*(op: var Op) =
     mountFs("tmpfs", op.dest, MS_NOSUID or MS_NODEV, mountStr)
 
   of opSymlink:
-    createDir(op.dest.parentDir)
+    ensureDir(splitLast(op.dest).dir)
     createSymlink(op.target, op.dest)
 
   of opFile:
-    createDir(op.dest.parentDir)
+    ensureDir(splitLast(op.dest).dir)
     writeFile(op.dest, op.content)
     check(chmod(op.dest.cstring, Mode(op.fileMode.uint16.int)), "chmod", path=op.dest)
 
