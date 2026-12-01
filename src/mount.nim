@@ -26,8 +26,8 @@ type
 
     ## Ignore the request if dest exists.  
     ##
-    ## This flag is internally for implicitly-added operations 
-    ## that are automatically suppressed if the user specifies something else
+    ## This flag is internally for implicitly-added operations that are
+    ## automatically suppressed when the user specifies something else
     ## to do with the destination.
     ignoreIfDestExists*: bool
 
@@ -39,7 +39,6 @@ type
     of opDir:
       dirPerm*: UnixPerm
     of opTmpfs:
-      tmpfsOptional: bool
       tmpfsPerm*: UnixPerm
       size*: int64      ## limit on size tmpfs enforced by mount option; -1 means not limited
     of opSymlink:
@@ -103,7 +102,7 @@ proc createBindSource(op: Op): BindSource =
     # run afoul of limits on the number of open file descriptors.
     #
     # Note that we must follow symlinks on the the parent path (below), since it
-    # be an actual directory, for us to read the children's entries it.
+    # be an actual directory, for us to read the children's entries from it.
     assert op.noFollowSymlink
     
   let flags = OPEN_TREE_CLONE or OPEN_TREE_CLOEXEC or AT_RECURSIVE or
@@ -186,8 +185,14 @@ proc bindSingleSourceToPath(srcFd: cint, srcPath, destPath: string, readOnly, de
 
 proc applyOp*(op: var Op) =
   if op.ignoreIfDestExists:
+    # Roughly speaking, skip if the destination exists.  We use `lstat` instead of `stat`
+    # so that a broken symlink (in the final path step) counts as existence, and we do
+    # not try to overwrite it.  If intermediate path steps are broken, `lstat` returns
+    # `ENOENT`, so that here we cannot distinguish that condition from when only the final 
+    # path component does not exist, but an error should come out as the current operation 
+    # gets applied.
     var st: Stat
-    let status = stat(op.dest.cstring, st)
+    let status = posix.lstat(op.dest.cstring, st)
     if status == 0: return
     if errno != ENOENT:
       check(status, "stat", "checking if destination already exists", path=op.dest)

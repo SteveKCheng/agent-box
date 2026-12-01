@@ -62,10 +62,11 @@ proc tryAddEnvSetting*(env: var seq[EnvSetting], s: string): bool =
 ## as the other user-info-related variables.
 
 type UnixUserInfo* = object
-  home*: string     ## home directory
-  shell*: string    ## preferred log-in shell
-  name*: string     ## Unix name of the user
-  tmpDir*: string   ## temporary dir (can be overriden as TMPDIR by the user)
+  home*: string         ## home directory
+  shell*: string        ## preferred log-in shell
+  userName*: string     ## Unix name of the user
+  groupName*: string    ## Name of the Unix group the user belongs to
+  tmpDir*: string       ## temporary dir (can be overriden as TMPDIR by the user)
 
 proc buildEnvironmentConfig*(progName: string, 
                              envFiles: seq[string],
@@ -108,12 +109,15 @@ proc buildEnvironmentConfig*(progName: string,
     case entry.name:
       of "HOME": userInfo.home = entry.value
       of "SHELL": userInfo.shell = entry.value
-      of "LOGNAME": userInfo.name = entry.value
+      of "LOGNAME": userInfo.userName = entry.value
       of "TMPDIR": userInfo.tmpDir = entry.value
 
   return env
 
-proc finalizeUnixUserInfo*(realUid: Uid, userInfo: var UnixUserInfo, env: var seq[EnvSetting]) =
+proc finalizeUnixUserInfo*(realUid: Uid,
+                           realGid: Gid,
+                           userInfo: var UnixUserInfo,
+                           env: var seq[EnvSetting]) =
   ## Calculates and sets defaults for UnixUserInfo, if the user has not given
   ## explicit overrides to agent-box.  See the documentation for UnixUserInfo.
 
@@ -130,11 +134,21 @@ proc finalizeUnixUserInfo*(realUid: Uid, userInfo: var UnixUserInfo, env: var se
   elif resolvedHome == "/":
     raiseProgramError(ExitCode.invalidHome, "HOME directory resolves to /; refusing to mount over the root")
 
-  var resolvedName =
-    if userInfo.name != "": userInfo.name
+  var resolvedUserName =
+    if userInfo.userName != "": userInfo.userName
     elif pw != nil: $pw.pw_name
     else: getEnv("LOGNAME")
-  if resolvedName == "": resolvedName = "user"
+  if resolvedUserName == "": resolvedUserName = "user"
+
+  # Unlike user names, there is no standard environment variable for the
+  # primary group name, so either the group name exists in the host's group database,
+  # or we use a hard-coded one.  In practice, applications may take the Unix user
+  # name to be the default name for application-specific identities, or to name
+  # user-specific file/directory paths.  But the Unix group name is hardly used
+  # in those ways, so getting it "wrong" is less of a problem.
+  if userInfo.groupName == "":
+    let gr = getgrgid(realGid)
+    userInfo.groupName = if gr != nil: $gr.gr_name else: "user"
 
   var resolvedShell = 
     if userInfo.shell != "": userInfo.shell
@@ -154,7 +168,7 @@ proc finalizeUnixUserInfo*(realUid: Uid, userInfo: var UnixUserInfo, env: var se
       env.add (envName, resolved)
   finalize(env, "HOME", resolvedHome, userInfo.home)
   finalize(env, "SHELL", resolvedShell, userInfo.shell)
-  finalize(env, "LOGNAME", resolvedName, userInfo.name)
+  finalize(env, "LOGNAME", resolvedUserName, userInfo.userName)
 
 ## Data to support parameter substitution in the style of `systemd.unit(5)`
 type ParamSubst* = object

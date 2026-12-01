@@ -382,6 +382,29 @@ proc realId(id: uint32, mapFile: string): uint32 =
     return uint32(parseUInt(fields[1]))
   id
 
+proc generateUserDatabase(ops: var seq[Op], targetUid: Uid, targetGid: Gid, userInfo: UnixUserInfo) =
+  ## Generate /etc/passwd, /etc/group for the target UID/GID for the sandbox.
+  ## 
+  ## The name of the Unix user/group is obtained from userInfo.
+
+  assert userInfo.home.len != 0
+  assert userInfo.shell.len != 0
+
+  if targetUid == 0:
+    ops.file("/etc/passwd", "root:x:0:0:Super User:" & userInfo.home & ":" & userInfo.shell & "\n" &
+                            "nobody:x:65534:65534:Unmapped User:/:/usr/sbin/nologin\n")
+    ops.file("/etc/group", "root:x:0:\n" &
+                           "nobody:x:65534:\n")
+  else:
+    assert userInfo.groupName.len != 0
+    ops.file("/etc/passwd",
+      "root:x:0:0:Super User:/:/bin/sh\n" &
+      userInfo.userName & ":x:" & $targetUid & ":" & $targetGid & ":Normal User:" &
+        userInfo.home & ":" & userInfo.shell & "\n" &
+      "nobody:x:65534:65534:Unmapped User:/:/usr/sbin/nologin\n")
+    ops.file("/etc/group", "root:x:0:\n" & userInfo.groupName & ":x:" & $targetGid & ":\n" &
+                           "nobody:x:65534:\n")
+
 proc buildConfig(progName: string, o: Options): Config =
   var c: Config
   c.progName = progName
@@ -405,7 +428,12 @@ proc buildConfig(progName: string, o: Options): Config =
   var errorCount = 0
   var userInfo: UnixUserInfo
   c.env = buildEnvironmentConfig(progName, o.envFiles, o.envSettings, userInfo, errorCount)
-  finalizeUnixUserInfo(realUid, userInfo, c.env)
+
+  if o.root:
+    userInfo.userName = "root"  # FIXME this should not override user's explicitly-specified LOGNAME
+    userInfo.groupName = "root"
+
+  finalizeUnixUserInfo(realUid, realGid, userInfo, c.env)
 
   # Default host name if not set by the user
   # etcHostName is used for creating /etc/hosts below
@@ -434,7 +462,7 @@ proc buildConfig(progName: string, o: Options): Config =
 
   # Populate parameters for systemd-style parameter expansion when parsing manifests
   let paramSubst = ParamSubst(home: "/" & userInfo.home.strip(chars={'/'}), 
-                              userName: userInfo.name,
+                              userName: userInfo.userName,
                               userId: c.targetUid,
                               tmpDir: "/" & userInfo.tmpDir.strip(chars={'/'}))
 
@@ -454,21 +482,8 @@ proc buildConfig(progName: string, o: Options): Config =
   for (src, dest) in o.roBinds: c.ops.roBind(src, dest, optional = false)
   for (src, dest) in o.rwBinds: c.ops.rwBind(src, dest, optional = false)
 
-  # /etc/passwd, /etc/group, /etc/machine-id
-  if c.targetUid == 0:
-    c.ops.file("/etc/passwd", "root:x:0:0:Super User:" & userInfo.home & ":" & userInfo.shell & "\n" &
-                              "nobody:x:65534:65534:Unmapped User:/:/usr/sbin/nologin\n")
-    c.ops.file("/etc/group", "root:x:0:\nnobody:x:65534:\n")
-  else:
-    let gr = getgrgid(realGid)
-    let groupName = if gr != nil: $gr.gr_name else: "user"
-    c.ops.file("/etc/passwd",
-      "root:x:0:0:Super User:/:/bin/sh\n" &
-      userInfo.name & ":x:" & $c.targetUid & ":" & $c.targetGid & ":Normal User:" &
-        userInfo.home & ":" & userInfo.shell & "\n" &
-      "nobody:x:65534:65534:Unmapped User:/:/usr/sbin/nologin\n")
-    c.ops.file("/etc/group", "root:x:0:\n" & groupName & ":x:" & $c.targetGid & ":\n" &
-                         "nobody:x:65534:\n")
+  c.ops.generateUserDatabase(c.targetUid, c.targetGid, userInfo)
+
   c.ops.file("/etc/machine-id",
              readFile("/proc/sys/kernel/random/uuid").strip.replace("-", "") & "\n")
 
@@ -482,7 +497,7 @@ proc buildConfig(progName: string, o: Options): Config =
   c.useInit = not o.noInit and (c.pidNs or isPid1)
   c.stopTimeout = o.stopTimeout
   c.pidEnv = o.pidEnv
-  c
+  return c
 
 # ------------------------------------------------------------- Inside the sandbox
 
