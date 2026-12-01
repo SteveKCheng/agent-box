@@ -1,6 +1,7 @@
 import std/[os, strutils, strformat, parseutils]
 import ./environment
 import ./mount
+import ./fs_utils
 
 type
   ParseError = object of CatchableError
@@ -305,9 +306,12 @@ proc parseManifest*(manifestPath: string, subst: ParamSubst, onError: ManifestEr
   # in C compilers are resolved based on the path of the parent directory,
   # not that of the current file.
   #
-  # Note that os.splitPath operates purely lexically.
-  let (origBaseDir, _) = os.splitPath(manifestPath)
-  let baseDir = os.expandFilename(if origBaseDir == "": "." else: origBaseDir)
+  # We could use os.splitPath instead of fs_utils.splitLast here, as both operate
+  # purely lexically.  We choose the latter for consistency with the rest of the code.  
+  # One minor issue with os.splitPath: if there is no directory component it 
+  # returns "" for origBaseDir instead of ".".
+  let (origBaseDir, _) = fs_utils.splitLast(manifestPath)
+  let baseDir = os.expandFilename(origBaseDir)
   
   var items = newSeq[Op]()
 
