@@ -88,6 +88,7 @@ m=tmpfs-dir.paths
 check "tmpfs: is a tmpfs" "tmpfs" "$(run $m 'stat -f -c %T /t/tmp')"
 check "tmpfs: writable" "x" "$(run $m 'echo x > /t/tmp/f && cat /t/tmp/f')"
 check "dir: created" "yes" "$(run $m '[ -d /t/dir ] && echo yes')"
+check "dir: perm applied, and 755 for parents" "755 750" "$(run $m 'stat -c %a /t/dir-perm /t/dir-perm/sub' | paste -sd' ')"
 check "bind inside an earlier tmpfs" "$tree_ls" "$(run $m '/bin/ls /t/tmp/inner')"
 
 echo "=== dest-paths.paths"

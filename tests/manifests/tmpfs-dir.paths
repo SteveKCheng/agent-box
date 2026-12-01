@@ -1,4 +1,5 @@
 tmpfs,size=1M /t/tmp
 dir /t/dir
+dir,perm=0750 /t/dir-perm/sub
 # Later operations apply inside earlier ones
 ro ../scratch/tree /t/tmp/inner

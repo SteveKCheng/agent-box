@@ -256,7 +256,7 @@ proc applyOp*(op: var Op) =
       bindSingleSourceToPath(bindSource.fd, op.src, op.dest, op.readOnly, op.devices)
 
   of opDir:
-    ensureDir(op.dest)
+    ensureDir(op.dest, Mode(op.dirPerm.uint16))
 
   of opTmpfs:
     var mountStr = "mode=0" & $op.tmpFsPerm
