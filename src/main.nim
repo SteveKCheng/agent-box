@@ -234,8 +234,9 @@ Usage: agent-box [OPTIONS] [--] [program args...]
       --rw-bind SRC[=DEST]   Bind-mount a path read/write
   -h, --host-name NAME       Set the host name in the sandbox.
   -N, --share-net            Share the network with the host, or outer sandbox.
-  -H, --generate-etc-hosts   Generate the file /etc/hosts with the configured
-                             host name of the sandbox.
+      --no-user-db           Do not generate /etc/passwd, /etc/group.
+      --no-host-db           Do not generate /etc/hosts.
+      --no-machine-id        Do not generate /etc/machine-id.
       --no-init              Run the program itself as PID 1
       --stop-timeout SECONDS When the program exits, how long to wait for
                              other processes in the sandbox to exit after
@@ -255,7 +256,8 @@ the init itself.
 ## Command-line options as parsed by `parseCommandLine`.
 type Options = object
   hostName: string
-  root, shareNet, generateEtcHosts, dryRun, noInit, noPidNs: bool
+  root, shareNet, dryRun, noInit, noPidNs: bool
+  noUserDb, noHostDb, noMachineId: bool
   envFiles, manifests: seq[string]
   envSettings: seq[EnvSetting]
   pidEnv: seq[string]
@@ -343,8 +345,10 @@ proc parseCommandLine(progName: string, args: seq[string], showUsage: out bool):
     of "--ro-bind": result.roBinds.add parseBindSpec(value())
     of "--rw-bind": result.rwBinds.add parseBindSpec(value())
     of "-h", "--host-name": result.hostName = value()
-    of "-H", "--generate-etc-hosts": result.generateEtcHosts = true
     of "-N", "--share-net": result.shareNet = true
+    of "--no-user-db": result.noUserDb = true
+    of "--no-host-db": result.noHostDb = true
+    of "--no-machine-id": result.noMachineId = true
     of "--stop-timeout":
       let v = value()
       if not hasConsumedValue: break
@@ -496,14 +500,16 @@ proc buildConfig(progName: string, o: Options): Config =
   for (src, dest) in o.roBinds: c.ops.roBind(src, dest, optional = false)
   for (src, dest) in o.rwBinds: c.ops.rwBind(src, dest, optional = false)
 
-  c.ops.generateUserDatabase(c.targetUid, c.targetGid, userInfo)
+  if not o.noUserDb:
+    c.ops.generateUserDatabase(c.targetUid, c.targetGid, userInfo)
 
-  c.ops.file("/etc/machine-id",
-             readFile("/proc/sys/kernel/random/uuid").strip.replace("-", "") & "\n")
-
-  if o.generateEtcHosts:
+  if not o.noHostDb:
     c.ops.file("/etc/hosts", "127.0.0.1   localhost " & etcHostName & "\n" &
                              "::1         localhost " & etcHostName & "\n")
+
+  if not o.noMachineId:
+    c.ops.file("/etc/machine-id",
+               readFile("/proc/sys/kernel/random/uuid").strip.replace("-", "") & "\n")
 
   c.command = o.command
   if c.command.len == 0: c.command = @[userInfo.shell, "-l"]
