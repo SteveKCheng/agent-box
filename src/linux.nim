@@ -31,6 +31,7 @@ const
   OPEN_TREE_CLONE* = 1
   OPEN_TREE_CLOEXEC* = 0o2000000
   MOVE_MOUNT_F_EMPTY_PATH* = 4
+  MOVE_MOUNT_T_EMPTY_PATH* = 0x40
   MOUNT_ATTR_RDONLY* = 1'u64
   MOUNT_ATTR_NOSUID* = 2'u64
   MOUNT_ATTR_NODEV* = 4'u64
@@ -148,6 +149,8 @@ proc readlinkat*(dirfd: cint, pathname: string, target: out string): cint =
   return len
 
 proc openat*(dirfd: cint, pathname: cstring, flags: cint): cint {.importc, header: "<fcntl.h>".}
+proc openat*(dirfd: cint, pathname: cstring, flags: cint, mode: Mode): cint {.importc, header: "<fcntl.h>".}
+proc symlinkat*(target: cstring, newdirfd: cint, linkpath: cstring): cint {.importc, header: "<unistd.h>".}
 proc mkdirat*(dirfd: cint, pathname: cstring, mode: Mode): cint {.importc, header: "<sys/stat.h>".}
 proc fstatat*(dirfd: cint, pathname: cstring, buf: var Stat, flags: cint): cint {.importc, header: "<sys/stat.h>".}
 proc fdopendir*(dirfd: cint): ptr posix.DIR {.importc, header: "<dirent.h>", sideEffect.}

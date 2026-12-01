@@ -70,9 +70,19 @@ proc splitLast*(path: string): tuple[dir, name: string] =
   let dir = if sep < 0: "." elif dirEnd == 0: "/" else: path.substr(0, dirEnd - 1)
   return (dir, name)
 
-proc openOrCreateDir*(path: string, mode = DefaultDirMode,
-                      parentMode = DefaultDirMode): cint =
+proc joinForErrors(base, path: string): string =
+  ## The path to show in error messages, for `path` relative to a directory `base`
+  if base.len == 0 or (path.len > 0 and path[0] == '/'): path
+  elif path.len == 0: base
+  else: base & "/" & path
+
+proc openOrCreateDirAt*(atFd: cint, path: string, mode = DefaultDirMode,
+                        parentMode = DefaultDirMode, basePath = ""): cint =
   ## Open the directory `path`, creating it and any missing ancestors.
+  ##
+  ## A relative `path` is resolved from the directory `atFd`, which may be
+  ## AT_FDCWD.  `basePath` is the path of that directory, used only in error
+  ## messages.
   ##
   ## Returns a file descriptor (O_CLOEXEC) to the directory, which the caller must
   ## close.  It is suitable as the `dirfd` of the `*at` system calls.  It may
@@ -87,11 +97,12 @@ proc openOrCreateDir*(path: string, mode = DefaultDirMode,
   ## exists but is not a directory (after following symbolic links) gives
   ## ENOTDIR, and a dangling symbolic link gives ENOENT.
   if path.len == 0:
-    raiseErrno(ENOENT, "openat", "empty path for directory", path)
+    raiseErrno(ENOENT, "openat", "empty path for directory", basePath)
 
-  var dirFd = check(posix.open((if path[0] == '/': "/" else: ".").cstring,
-                               O_PATH or O_DIRECTORY or O_CLOEXEC),
-                    "open", "opening start of path", path=path)
+  var dirFd = check(openat(if path[0] == '/': cint(AT_FDCWD) else: atFd,
+                           (if path[0] == '/': "/" else: ".").cstring,
+                           O_PATH or O_DIRECTORY or O_CLOEXEC),
+                    "openat", "opening start of path", path=joinForErrors(basePath, path))
 
   # Locate the next step in `path`, from position `i`
   var i = 0
@@ -101,7 +112,7 @@ proc openOrCreateDir*(path: string, mode = DefaultDirMode,
     var j = i
     while j < path.len and path[j] != '/': inc j
     let name = path.substr(i, j - 1)
-    let prefix = path.substr(0, j - 1)
+    let prefix = joinForErrors(basePath, path.substr(0, j - 1))
     var k = j
     while k < path.len and path[k] == '/': inc k
     let isLast = k >= path.len
@@ -153,12 +164,18 @@ proc openOrCreateDir*(path: string, mode = DefaultDirMode,
 
   return dirFd
 
+proc openOrCreateDir*(path: string, mode = DefaultDirMode,
+                      parentMode = DefaultDirMode): cint =
+  ## `openOrCreateDirAt` relative to the current directory
+  openOrCreateDirAt(AT_FDCWD, path, mode, parentMode)
+
 proc ensureDir*(path: string, mode = DefaultDirMode, parentMode = DefaultDirMode) =
   ## Ensure `path` is a directory, creating it and any missing ancestors.
   ## See `openOrCreateDir` for details.
   discard posix.close(openOrCreateDir(path, mode, parentMode))
 
-proc ensureParentDir*(path: string, parentMode = DefaultDirMode): tuple[dirFd: cint, name: string] =
+proc ensureParentDirAt*(atFd: cint, path: string, parentMode = DefaultDirMode,
+                         basePath = ""): tuple[dirFd: cint, name: string] =
   ## Ensure the directory containing `path` exists, creating it and any missing ancestors,
   ## for creating `path` itself afterwards.
   ##
@@ -166,5 +183,47 @@ proc ensureParentDir*(path: string, parentMode = DefaultDirMode): tuple[dirFd: c
   ## and the name of `path`'s last step, to pass to `mkdirat`, `symlinkat`, `openat`,
   ## `move_mount`, etc.  This replaces `createDir(path.parentDir)`, which
   ## normalizes `..` lexically.
+  ##
+  ## A relative `path` is resolved from the directory `atFd`, which may be
+  ## AT_FDCWD; `basePath` is as for `openOrCreateDirAt`.
   let (dir, name) = splitLast(path)
-  return (openOrCreateDir(dir, parentMode, parentMode), name)
+  return (openOrCreateDirAt(atFd, dir, parentMode, parentMode, basePath), name)
+
+proc openOrCreateFileAt*(dirFd: cint, name: string, mode: Mode, pathForErrors: string): cint =
+  ## Open the file `name` in the directory `dirFd`, creating it empty if it
+  ## does not exist, e.g. as a mount point.  A symbolic link is followed.
+  ##
+  ## Returns an O_PATH descriptor (O_CLOEXEC), which the caller must close.
+  ## The file gets exactly `mode` if it is created.  Raises SandboxError if
+  ## the file is a directory (EISDIR), or a dangling symbolic link (ENOENT).
+  var retries = 0
+  while true:
+    let fd = openat(dirFd, name.cstring, O_PATH or O_CLOEXEC)
+    if fd >= 0:
+      var st: Stat
+      if fstat(fd, st) < 0:
+        closeKeepErrno(fd)
+        raiseSandboxError("fstat", "checking file", pathForErrors)
+      if S_ISDIR(st.st_mode):
+        discard posix.close(fd)
+        raiseErrno(EISDIR, "openat", "expected a file, not a directory", pathForErrors)
+      return fd
+    if errno != ENOENT:
+      raiseSandboxError("openat", "opening file", pathForErrors)
+
+    # O_EXCL: do not follow a symlink, which might have been swapped in
+    let newFd = openat(dirFd, name.cstring, O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC, mode)
+    if newFd >= 0:
+      if fchmod(newFd, mode) < 0:
+        closeKeepErrno(newFd)
+        raiseSandboxError("fchmod", "setting mode of file just created", pathForErrors)
+      return newFd
+    if errno != EEXIST:
+      raiseSandboxError("openat", "creating file", pathForErrors)
+
+    var st: Stat
+    if fstatat(dirFd, name.cstring, st, AT_SYMLINK_NOFOLLOW) == 0 and S_ISLNK(st.st_mode):
+      raiseErrno(ENOENT, "openat", "dangling symbolic link in place of file", pathForErrors)
+    inc retries
+    if retries >= maxStepRetries:
+      raiseErrno(EAGAIN, "openat", "file keeps changing while being created", pathForErrors)

@@ -137,44 +137,61 @@ proc mountFs*(fstype, dest: string, flags: int, data = "") =
               if data == "": nil else: data.cstring),
         "mount", fstype, path=dest)
 
-proc bindSingleSourceToPath(srcFd: cint, srcPath, destPath: string, readOnly, devices: bool) =
+proc writeAll(fd: cint, data: string, pathForErrors: string) =
+  ## Write all of `data` to `fd`, continuing after short writes
+  var written = 0
+  while written < data.len:
+    let n = posix.write(fd, unsafeAddr data[written], data.len - written)
+    if n < 0:
+      if errno == EINTR: continue
+      raiseSandboxError("write", path=pathForErrors)
+    written += n
+
+proc bindSingleSource(srcFd: cint, srcPath: string, destAtFd: cint, destPath: string,
+                      destBasePath: string, readOnly, devices: bool) =
   ## Bind one source to the given destination path (in the current mount namespace).
   ## 
   ## srcFd must have be a detached bind-mount as returned by open_tree with
   ## OPEN_TREE_CLONE. The string srcPath is used only for error reporting.
   ## (The original path is from the original mount namespace, and is not 
   ## accessible by name, when this procedure gets called.)
+  ##
+  ## A relative destPath is resolved from the directory destAtFd (which may be
+  ## AT_FDCWD), whose path, for error messages, is destBasePath.
   ## 
   ## If the bind-mount is to be read-only, that attribute is applied to the whole 
   ## tree at once with mount_setattr(), unlike bwrap, which remounts each submount.
 
+  let destPathForErrors = if destBasePath == "": destPath else: destBasePath & "/" & destPath
+
   var st: Stat
   check(fstat(srcFd, st), "fstat", path=srcPath)
 
-  # Ensure ancestor directories created, and the destination itself if it is a
-  # directory.  (Splitting off the last step is not done for a directory, so that
-  # the destination can be "/", which has no last step.)
+  # Open (creating as necessary) the mount point, and its ancestor directories.
+  # (For a directory, the last step is not split off, so that the destination
+  # can be "/", which has no last step.)
+  var targetFd: cint
   if posix.S_ISDIR(st.st_mode):
-    ensureDir(destPath)
+    targetFd = openOrCreateDirAt(destAtFd, destPath, basePath=destBasePath)
   else:
-    ensureDir(splitLast(destPath).dir)
+    let (parentFd, name) = ensureParentDirAt(destAtFd, destPath, basePath=destBasePath)
+    defer: discard posix.close(parentFd)
 
-  # This procedure only reads a symbolic link if it had not been followed by the
-  # kernel, through the system call open_tree or openat, i.e. this branch can
-  # only be activated when op.noFollowSymlinks is true.  In that case we are
-  # specifically not to bind-mount the source: we re-create the symlink in the
-  # sandbox's filesystem view and then abandon the detached bind-mount.
-  if posix.S_ISLNK(st.st_mode):
-    var symlinkTarget: string
-    check(readlinkat(srcFd, "", symlinkTarget), "readlinkat", path=destPath)
-    createSymlink(symlinkTarget, destPath)
-    return
+    # This procedure only reads a symbolic link if it had not been followed by the
+    # kernel, through the system call open_tree or openat, i.e. this branch can
+    # only be activated when op.noFollowSymlinks is true.  In that case we are
+    # specifically not to bind-mount the source: we re-create the symlink in the
+    # sandbox's filesystem view and then abandon the detached bind-mount.
+    if posix.S_ISLNK(st.st_mode):
+      var symlinkTarget: string
+      check(readlinkat(srcFd, "", symlinkTarget), "readlinkat", path=srcPath)
+      check(symlinkat(symlinkTarget.cstring, parentFd, name.cstring),
+            "symlinkat", path=destPathForErrors)
+      return
 
-  # Create the mount point for a file to mount
-  if not posix.S_ISDIR(st.st_mode) and not fileExists(destPath):
-    let emptyFileFd = check(posix.open(destPath.cstring, O_WRONLY or O_CREAT or O_CLOEXEC, 0o644),
-                            "open", "creating mount point", path=destPath)
-    discard posix.close(emptyFileFd)
+    targetFd = openOrCreateFileAt(parentFd, name, Mode(UnixPermDefaultFile.uint16),
+                                  destPathForErrors)
+  defer: discard posix.close(targetFd)
 
   # Set attributes on bind-mount
   var attr = MountAttr(attrSet: MOUNT_ATTR_NOSUID)
@@ -183,9 +200,10 @@ proc bindSingleSourceToPath(srcFd: cint, srcPath, destPath: string, readOnly, de
   check(syscall(SYS_mount_setattr, srcFd, "".cstring, AT_EMPTY_PATH or AT_RECURSIVE,
                 addr attr, sizeof(attr)), "mount_setattr", path=srcPath)
 
-  # Move what was already opened by open_tree into the desired destination
-  check(syscall(SYS_move_mount, srcFd, "".cstring, AT_FDCWD, destPath.cstring,
-                MOVE_MOUNT_F_EMPTY_PATH), "move_mount", path=destPath)
+  # Move what was already opened by open_tree onto the mount point
+  check(syscall(SYS_move_mount, srcFd, "".cstring, targetFd, "".cstring,
+                MOVE_MOUNT_F_EMPTY_PATH or MOVE_MOUNT_T_EMPTY_PATH),
+        "move_mount", path=destPathForErrors)
 
 proc applyOp*(op: var Op) =
   if op.ignoreIfDestExists:
@@ -221,6 +239,10 @@ proc applyOp*(op: var Op) =
         raiseSandboxError("fdopendir", "could not open bind source to list its children", path=op.src)
       defer: discard posix.closedir(dir)
 
+      # The destination directory, in which the children are mounted
+      let destDirFd = openOrCreateDirAt(AT_FDCWD, op.dest)
+      defer: discard posix.close(destDirFd)
+
       # Loop over immediate directory entries except "." and ".."
       while true:
         resetErrno()
@@ -232,7 +254,6 @@ proc applyOp*(op: var Op) =
         let fileName = cast[cstring](addr dirEntry.d_name)
         if fileName == "." or fileName == "..": continue
         let srcPath = op.src / $fileName
-        let destPath = op.dest & "/" & $fileName   # not `/`, which normalizes lexically
 
         # Open the actual file or subdirectory to mount it.
         #
@@ -249,11 +270,11 @@ proc applyOp*(op: var Op) =
           raiseSandboxError("open_tree", "opening a child entry as the bind source", path=srcPath)
         defer: discard posix.close(fileFd)
 
-        bindSingleSourceToPath(fileFd, srcPath, destPath, op.readOnly, op.devices)
+        bindSingleSource(fileFd, srcPath, destDirFd, $fileName, op.dest, op.readOnly, op.devices)
 
     # Bind the source directory/file/symlink itself
     else:
-      bindSingleSourceToPath(bindSource.fd, op.src, op.dest, op.readOnly, op.devices)
+      bindSingleSource(bindSource.fd, op.src, AT_FDCWD, op.dest, "", op.readOnly, op.devices)
 
   of opDir:
     ensureDir(op.dest, Mode(op.dirPerm.uint16))
@@ -264,13 +285,19 @@ proc applyOp*(op: var Op) =
     mountFs("tmpfs", op.dest, MS_NOSUID or MS_NODEV, mountStr)
 
   of opSymlink:
-    ensureDir(splitLast(op.dest).dir)
-    createSymlink(op.target, op.dest)
+    let (parentFd, name) = ensureParentDirAt(AT_FDCWD, op.dest)
+    defer: discard posix.close(parentFd)
+    check(symlinkat(op.target.cstring, parentFd, name.cstring), "symlinkat", path=op.dest)
 
   of opFile:
-    ensureDir(splitLast(op.dest).dir)
-    writeFile(op.dest, op.content)
-    check(chmod(op.dest.cstring, Mode(op.fileMode.uint16.int)), "chmod", path=op.dest)
+    let (parentFd, name) = ensureParentDirAt(AT_FDCWD, op.dest)
+    defer: discard posix.close(parentFd)
+    let mode = Mode(op.fileMode.uint16)
+    let fd = check(openat(parentFd, name.cstring, O_WRONLY or O_CREAT or O_TRUNC or O_CLOEXEC, mode),
+                   "openat", "creating file", path=op.dest)
+    defer: discard posix.close(fd)
+    writeAll(fd, op.content, op.dest)
+    check(fchmod(fd, mode), "fchmod", path=op.dest)
 
   of opProc:
     mountFs("proc", op.dest, MS_NOSUID or MS_NODEV or MS_NOEXEC)
