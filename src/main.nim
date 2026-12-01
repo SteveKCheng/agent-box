@@ -567,7 +567,7 @@ proc setUpSandbox(c: var Config) =
   # New root on a tmpfs. We put it over /tmp, which hides the host's /tmp,
   # but bind sources have already been opened above.
   let origCwd = getCurrentDir()
-  mountFs("tmpfs", "/tmp", MS_NOSUID or MS_NODEV, "mode=0755")
+  mountFs("tmpfs", "/tmp", MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV, "mode=0755")
   setCurrentDir("/tmp")
   ensureDir(".old-root")
   check(syscall(SYS_pivot_root, ".".cstring, ".old-root".cstring), "pivot_root")

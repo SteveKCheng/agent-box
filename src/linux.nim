@@ -35,6 +35,12 @@ const
   MOUNT_ATTR_RDONLY* = 1'u64
   MOUNT_ATTR_NOSUID* = 2'u64
   MOUNT_ATTR_NODEV* = 4'u64
+  MOUNT_ATTR_NOEXEC* = 8'u64
+  FSOPEN_CLOEXEC* = 1'u32
+  FSCONFIG_SET_FLAG* = 0'u32
+  FSCONFIG_SET_STRING* = 1'u32
+  FSCONFIG_CMD_CREATE* = 6'u32
+  FSMOUNT_CLOEXEC* = 1'u32
 
   PR_SET_PDEATHSIG* = 1
   PR_SET_NO_NEW_PRIVS* = 38
@@ -88,6 +94,9 @@ var
   SYS_open_tree* {.importc, header: "<sys/syscall.h>".}: clong
   SYS_move_mount* {.importc, header: "<sys/syscall.h>".}: clong
   SYS_mount_setattr* {.importc, header: "<sys/syscall.h>".}: clong
+  SYS_fsopen* {.importc, header: "<sys/syscall.h>".}: clong
+  SYS_fsconfig* {.importc, header: "<sys/syscall.h>".}: clong
+  SYS_fsmount* {.importc, header: "<sys/syscall.h>".}: clong
   SYS_landlock_create_ruleset* {.importc, header: "<sys/syscall.h>".}: clong
   SYS_landlock_restrict_self* {.importc, header: "<sys/syscall.h>".}: clong
   SYS_close_range* {.importc, header: "<sys/syscall.h>".}: clong

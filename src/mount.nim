@@ -131,11 +131,58 @@ proc prepare*(op: var Op) =
     op.bindSource = new BindSource
     op.bindSource[] = b
 
-proc mountFs*(fstype, dest: string, flags: int, data = "") =
-  ensureDir(dest)
-  check(mount(fstype.cstring, dest.cstring, fstype.cstring, culong(flags),
-              if data == "": nil else: data.cstring),
-        "mount", fstype, path=dest)
+proc fsContextMessage(fsFd: cint): string =
+  ## The kernel's message, if any, explaining why an operation on the
+  ## filesystem context `fsFd` (from fsopen) failed.  errno is preserved.
+  let saved = errno
+  var buf: array[512, char]
+  let n = posix.read(fsFd, addr buf[0], buf.len)
+  errno = saved
+  # Each message is prefixed by its kind ("e ", "w ", "i ") and a space
+  if n > 2: result = newString(n - 2); copyMem(addr result[0], addr buf[2], n - 2)
+
+proc mountFs*(fstype, dest: string, attrs: uint64, options = "") =
+  ## Mount a new instance of the filesystem `fstype` on `dest`, creating it as
+  ## a directory if necessary.  `attrs` are MOUNT_ATTR_* flags; `options` is a
+  ## comma-separated list of options (each "key=value", or "key" for a flag).
+  let targetFd = openOrCreateDir(dest)
+  defer: discard posix.close(targetFd)
+
+  let fsFd = check(cint(syscall(SYS_fsopen, fstype.cstring, FSOPEN_CLOEXEC)),
+                   "fsopen", fstype, path=dest)
+  defer: discard posix.close(fsFd)
+
+  proc fail(operation, what: string) {.noreturn.} =
+    var note = fstype
+    if what != "": note.add(" " & what)
+    let msg = fsContextMessage(fsFd)
+    if msg != "": note.add(" (" & msg & ")")
+    raiseSandboxError(operation, note, path=dest)
+
+  # The source shown in /proc/self/mountinfo, as with mount(2) before
+  if syscall(SYS_fsconfig, fsFd, FSCONFIG_SET_STRING, "source".cstring, fstype.cstring, cint(0)) < 0:
+    fail("fsconfig", "setting source")
+
+  for option in options.split(','):
+    if option == "": continue
+    let eq = option.find('=')
+    let r = if eq < 0:
+              syscall(SYS_fsconfig, fsFd, FSCONFIG_SET_FLAG, option.cstring, cstring(nil), cint(0))
+            else:
+              syscall(SYS_fsconfig, fsFd, FSCONFIG_SET_STRING, option[0 ..< eq].cstring,
+                      option[eq + 1 .. ^1].cstring, cint(0))
+    if r < 0: fail("fsconfig", "option " & option)
+
+  if syscall(SYS_fsconfig, fsFd, FSCONFIG_CMD_CREATE, cstring(nil), cstring(nil), cint(0)) < 0:
+    fail("fsconfig", "creating filesystem")
+
+  let mntFd = cint(syscall(SYS_fsmount, fsFd, FSMOUNT_CLOEXEC, cuint(attrs)))
+  if mntFd < 0: fail("fsmount", "")
+  defer: discard posix.close(mntFd)
+
+  check(syscall(SYS_move_mount, mntFd, "".cstring, targetFd, "".cstring,
+                MOVE_MOUNT_F_EMPTY_PATH or MOVE_MOUNT_T_EMPTY_PATH),
+        "move_mount", fstype, path=dest)
 
 proc writeAll(fd: cint, data: string, pathForErrors: string) =
   ## Write all of `data` to `fd`, continuing after short writes
@@ -282,7 +329,7 @@ proc applyOp*(op: var Op) =
   of opTmpfs:
     var mountStr = "mode=0" & $op.tmpFsPerm
     if op.size >= 0: mountStr.add(fmt",size={op.size}")
-    mountFs("tmpfs", op.dest, MS_NOSUID or MS_NODEV, mountStr)
+    mountFs("tmpfs", op.dest, MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV, mountStr)
 
   of opSymlink:
     let (parentFd, name) = ensureParentDirAt(AT_FDCWD, op.dest)
@@ -300,10 +347,10 @@ proc applyOp*(op: var Op) =
     check(fchmod(fd, mode), "fchmod", path=op.dest)
 
   of opProc:
-    mountFs("proc", op.dest, MS_NOSUID or MS_NODEV or MS_NOEXEC)
+    mountFs("proc", op.dest, MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV or MOUNT_ATTR_NOEXEC)
 
   of opDevpts:
-    mountFs("devpts", op.dest, MS_NOSUID or MS_NOEXEC, "newinstance,ptmxmode=0666,mode=620")
+    mountFs("devpts", op.dest, MOUNT_ATTR_NOSUID or MOUNT_ATTR_NOEXEC, "newinstance,ptmxmode=0666,mode=620")
 
   of opMqueue:
-    mountFs("mqueue", op.dest, MS_NOSUID or MS_NODEV or MS_NOEXEC)
+    mountFs("mqueue", op.dest, MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV or MOUNT_ATTR_NOEXEC)
