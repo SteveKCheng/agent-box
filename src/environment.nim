@@ -140,8 +140,6 @@ proc finalizeUnixUserInfo*(realUid: Uid,
     raiseProgramError(ExitCode.invalidHome, "cannot determine home directory for sandbox; set HOME manually")
   elif not isAbsolute(resolvedHome):
     raiseProgramError(ExitCode.invalidHome, "HOME directory is a relative path; it must be absolute")
-  elif resolvedHome == "/":
-    raiseProgramError(ExitCode.invalidHome, "HOME directory resolves to /; refusing to mount over the root")
 
   var resolvedUserName =
     if userInfo.userName != "": userInfo.userName
