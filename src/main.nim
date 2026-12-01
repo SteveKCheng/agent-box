@@ -96,7 +96,7 @@ proc rwBind(self: var seq[Op], src: string, dest = "", optional = true) =
   self.add Op(kind: opBind, src: src, dest: (if dest == "": src else: dest),
               optional: optional)
 proc file(self: var seq[Op], dest, content: string, mode = UnixPermDefaultFile) =
-  self.add Op(kind: opFile, dest: dest, content: content, fileMode: mode)
+  self.add Op(kind: opFile, dest: dest, content: content, fileMode: mode, ignoreIfDestExists: true)
 
 proc addBasicDev(self: var seq[Op]) =
   ## Add mount/filesystem operations to create a minimal /dev that is 

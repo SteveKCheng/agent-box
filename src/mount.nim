@@ -23,6 +23,14 @@ type
 
   Op* = object
     dest*: string
+
+    ## Ignore the request if dest exists.  
+    ##
+    ## This flag is internally for implicitly-added operations 
+    ## that are automatically suppressed if the user specifies something else
+    ## to do with the destination.
+    ignoreIfDestExists*: bool
+
     case kind*: OpKind
     of opBind:
       src*: string
@@ -31,7 +39,6 @@ type
     of opDir:
       dirPerm*: UnixPerm
     of opTmpfs:
-      ## Ignore the request if dest exists.  Used internally for implicit creation of TMPDIR.
       tmpfsOptional: bool
       tmpfsPerm*: UnixPerm
       size*: int64      ## limit on size tmpfs enforced by mount option; -1 means not limited
@@ -178,6 +185,13 @@ proc bindSingleSourceToPath(srcFd: cint, srcPath, destPath: string, readOnly, de
                 MOVE_MOUNT_F_EMPTY_PATH), "move_mount", path=destPath)
 
 proc applyOp*(op: var Op) =
+  if op.ignoreIfDestExists:
+    var st: Stat
+    let status = stat(op.dest.cstring, st)
+    if status == 0: return
+    if errno != ENOENT:
+      check(status, "stat", "checking if destination already exists", path=op.dest)
+
   case op.kind
   of opBind:
     let bindSource = move(op.bindSource)     # implicitly close after this code finishes
@@ -236,13 +250,6 @@ proc applyOp*(op: var Op) =
     createDir(op.dest)
 
   of opTmpfs:
-    if op.tmpfsOptional:
-      var st: Stat
-      let status = stat(op.dest.cstring, st)
-      if status == 0: return
-      if errno != ENOENT:
-        check(status, "stat", "checking if destination already exists", path=op.dest)
-
     var mountStr = "mode=0" & $op.tmpFsPerm
     if op.size >= 0: mountStr.add(fmt",size={op.size}")
     mountFs("tmpfs", op.dest, MS_NOSUID or MS_NODEV, mountStr)
