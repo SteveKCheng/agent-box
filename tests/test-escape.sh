@@ -28,4 +28,12 @@ check "environ of a host process: unreadable" unreadable "$(sed -n 3p <<< "$out"
 check "SIGTERM to a host process: failed" failed "$(sed -n 4p <<< "$out")"
 check "host process: alive" alive "$(kill -0 $victim 2>/dev/null && echo alive || echo KILLED)"
 kill $victim $victim2 2>/dev/null; wait 2>/dev/null || true
+
+# Our init isn't dumpable (see runInit), so even root in the sandbox can't
+# ptrace it, e.g. to turn off its parent-death signal. Opening /proc/1/mem
+# needs the same permission as ptrace (PTRACE_MODE_ATTACH).
+out=$(box --root "$@" -- /bin/sh -c '
+  [ "$(cat /proc/1/comm)" = agent-box ] || exit 0
+  { true < /proc/1/mem; } 2>/dev/null && echo opened || echo denied')
+[ -n "$out" ] && check "root in the sandbox opens the init's /proc/1/mem: denied" denied "$out"
 finish

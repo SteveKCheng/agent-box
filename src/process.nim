@@ -182,6 +182,19 @@ proc runInit*(argv: seq[string],
     var unused: Sigset
     check(sigprocmask(SIG_SETMASK, mask, unused), "sigprocmask")
     execCommand(argv, env)
+
+  # Not dumpable: then only a process with CAP_SYS_PTRACE in the user
+  # namespace agent-box started in can ptrace us, and the sandbox never has
+  # that. Otherwise, with --root, the command has CAP_SYS_PTRACE in our
+  # user namespace (ns2), and runs as the same user as us, so it could
+  # ptrace us (or write /proc/1/mem) and make us do weird things, like
+  # turning off our parent-death signal, so the sandbox would outlive the
+  # monitor. Nothing inside the sandbox's PID namespace is a hard security
+  # boundary, but an init that resists this is a useful layer of defence.
+  # Only now: a non-dumpable process can't write its own /proc/self/uid_map
+  # (mapIds), and the command, being exec'd, is dumpable again regardless.
+  check(prctl(PR_SET_DUMPABLE, 0), "prctl", "PR_SET_DUMPABLE")
+
   dropInherited()
   cExit(supervise(pid, waitSet, asInit = true, stopTimeout))
 
