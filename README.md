@@ -1,20 +1,62 @@
-# agent-box
+# `agent-box`
 
-A small script/program, written in [Nim](https://nim-lang.org/), that creates sandboxes for AI agents, 
+A small program that creates sandboxes for AI agents using Linux namespaces, 
 e.g. for them to write code and run build/debug tools.
 
-Its goal is to allow agents to access the Linux command line, while not allowing them:
+Its goal is to allow agents to access the command line, while not allowing them:
 
   - to modify any host system-installed binaries
   - to read or modify the host system configuration (so secrets are not leaked)
   - to read or modify any of the user's files except white-listed ones
   - (optionally) to access the network, with (app-specific) firewalling
 
-No root privileges are needed.  Nim can compile into a small self-contained executable (with no dependencies other than on `libc` and `libm`) that can be dropped anywhere.
+No root privileges are needed.  
 
-Your home directory's files, after filtering, are mounted inside the sandbox at the same paths as in the host system, so any absolute paths (e.g. `/home/user/subpath`) embedded inside your files and application data should continue to work.  The software that the AI agents builds inside the sandbox should be accessible and buildable outside the sandbox, without needing to synchronize files manually.
+Agent-box is written in [Nim](https://nim-lang.org/).  Nim compiles agent-box into a small self-contained executable, 
+with no dependencies other than on `libc` and `libm`, that can be dropped anywhere.
+
+Your home directory's files, after filtering, are mounted inside the sandbox at the same paths as in the host system, 
+so any absolute paths (e.g. `/home/user/subpath`) embedded inside your files and application data continue to work.
+Anything that the AI agents builds inside the sandbox should be accessible and buildable outside the sandbox, without 
+needing to synchronize files manually.
 
 With this tool, you can easily switch "workspaces" for AI agents, giving each workspace its own sandboxing profile.
 
-Originally, the author had used [Bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) to instantiate the sandboxes.  He had a shell script to translate arguments for `bwrap` to make it easier to use for a subset of its full functionality.  But working around `bwrap`'s deficiencies in a shell script became too difficult.  And furthermore, the author realized that the ‘sandboxing’ involved nothing much more than translating arguments to Linux system calls to create namespaces and to bind-mount paths, and so experimented with re-implementing what he needed in Nim.  This project is the result.
+# How is `agent-box` different from `bwrap`
+
+Originally, the author had in fact used [Bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) 
+for sandboxing earlier.  On the other hand, `bwrap`'s manual page wryly states:
+
+> `bwrap` is an unprivileged low-level sandboxing tool. You are unlikely to use it directly from the command line, 
+> although that is possible.
+
+`agent-box` is no different from `bwrap` in that you must explicitly list out all the paths to 
+mount or create in the sandbox, but its syntax is much nicer, in the author's opinion.  You can see an 
+example in [tests/base.paths](tests/base.paths).
+
+The author had a complicated GNU Bash shell script, wrapping `bwrap`, to make it easier to use.
+But working around `bwrap`'s deficiencies in a shell script eventually became too difficult.  At 
+times, the author had to resort to running `unshare` and `mount` directly --- which then led 
+to the following realization.
+
+Most of the work is parsing the textual syntax for the plan to create the sandbox.
+Executing the plan is a straightforward sequence of Linux system calls.  So what `bwrap` does
+can be replicated in-process, in any programming language, whether it be compiled one or 
+a ‘scripting language’, as it can easily make the necessary system calls.  And thus `agent-box`
+written in Nim was born.
+
+`agent-box` also addresses some bugs and oversights in `bwrap`:
+
+  - `agent-box` will forward signals like `SIGTERM` to the sandboxed process.  You can terminate
+    the sandboxed program from an interactive shell or inside a shell script
+    like any other non-sandboxed program.
+    - [`bwrap` issue #369](https://github.com/containers/bubblewrap/issues/369)
+  - The sandboxed program is guaranteed to terminate when the monitor/init process does
+    - [`bwrap` issue #633](https://github.com/containers/bubblewrap/issues/633)
+    - [`bwrap` issue #700](https://github.com/containers/bubblewrap/issues/700)
+  - `agent-box` blocks input injection when running in a terminal, so you do not need
+    to run the sandboxed program under a new terminal session (`setsid`, or `bwrap`'s 
+    `--new-session` option), which breaks interactive job control.
+  - An isolated (unshared) network namespace is properly brought up instead of being
+    left in an unworking state.
 
