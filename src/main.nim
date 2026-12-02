@@ -90,12 +90,6 @@ type Config = object
     stopTimeout: float            # init: seconds to wait for leftover processes
     pidEnv: seq[string]           # variables to set to the command's PID
 
-proc roBind(self: var seq[Op], src: string, dest = "", optional = true) =
-  self.add Op(kind: opBind, src: src, dest: (if dest == "": src else: dest),
-               readOnly: true, optional: optional)
-proc rwBind(self: var seq[Op], src: string, dest = "", optional = true) =
-  self.add Op(kind: opBind, src: src, dest: (if dest == "": src else: dest),
-              optional: optional)
 proc file(self: var seq[Op], dest, content: string, mode = UnixPermDefaultFile) =
   self.add Op(kind: opFile, dest: dest, content: content, fileMode: mode, ignoreIfDestExists: true)
 
@@ -230,8 +224,13 @@ Usage: agent-box [OPTIONS] [--] [program args...]
                              seen in the sandbox, e.g. LISTEN_PID or
                              SYSTEMD_EXEC_PID for systemd's socket activation
   -m, --manifest PATH        File listing paths to mount
-      --ro-bind SRC[=DEST]   Bind-mount a path read-only
-      --rw-bind SRC[=DEST]   Bind-mount a path read/write
+      --ro-bind SRC[:DEST[:OPT]] Bind-mount a path read-only
+      --rw-bind SRC[:DEST[:OPT]] Bind-mount a path read/write
+      --dev-bind SRC[:DEST[:OPT]] Bind-mount a path for a device node
+      --tmpfs DEST[:OPT]     Mount a new tmpfs
+      --dir DEST[:OPT]       Create a directory
+      --symlink TARGET:DEST[:OPT] Create a symbolic link
+      
   -h, --host-name NAME       Set the host name in the sandbox.
   -N, --share-net            Share the network with the host, or outer sandbox.
       --no-user-db           Do not generate /etc/passwd, /etc/group.
@@ -260,9 +259,9 @@ type Options = object
   noUserDb, noHostDb, noMachineId: bool
   envFiles, manifests: seq[string]
   envSettings: seq[EnvSetting]
+  ops: seq[Op]
   pidEnv: seq[string]
   stopTimeout: float
-  roBinds, rwBinds: seq[(string, string)]
   command: seq[string]
 
 proc parseCommandLine(progName: string, args: seq[string], showUsage: out bool): Options =
@@ -342,8 +341,15 @@ proc parseCommandLine(progName: string, args: seq[string], showUsage: out bool):
       if isValidEnvName(v): result.pidEnv.add(v)
       else: reportError("invalid environment variable name", v)
     of "-m", "--manifest": result.manifests.add value()
-    of "--ro-bind": result.roBinds.add parseBindSpec(value())
-    of "--rw-bind": result.rwBinds.add parseBindSpec(value())
+
+    of "--ro-bind", "--rw-bind", "--dev-bind", "--tmpfs", "--dir", "--symlink":
+      let v = value()
+      if not hasConsumedValue: break
+      var op: Op
+      proc onError(_: int, _: int, msg: string) = reportError(msg, v)
+      if tryParseCommandLineMountOp(arg, v, op, onError):
+        result.ops.add(op)
+
     of "-h", "--host-name": result.hostName = value()
     of "-N", "--share-net": result.shareNet = true
     of "--no-user-db": result.noUserDb = true
@@ -492,13 +498,12 @@ proc buildConfig(progName: string, o: Options): Config =
       reportInputFileError(progName, manifestPath, line, column, msg)
 
     let items = parseManifest(manifestPath, paramSubst, onError)
-    c.ops.insert(items, pos = c.ops.len)
+    c.ops.add(items)
   
   if errorCount > 0:
     raiseProgramError(ExitCode.manifestError, "stopping after above errors in inputs")
 
-  for (src, dest) in o.roBinds: c.ops.roBind(src, dest, optional = false)
-  for (src, dest) in o.rwBinds: c.ops.rwBind(src, dest, optional = false)
+  c.ops.add(o.ops)
 
   if not o.noUserDb:
     c.ops.generateUserDatabase(c.targetUid, c.targetGid, userInfo)

@@ -322,3 +322,69 @@ proc parseManifest*(manifestPath: string, subst: ParamSubst, onError: ManifestEr
       onError(row, e.column, e.msg)
 
   return items
+
+proc tryParseCommandLineMountOp*(cmd: string, 
+                                 arg: string, 
+                                 op: out Op,
+                                 onError: ManifestErrorProc): bool =
+  ## Parse a command-line option for a mount/filesystem operation.
+  ## 
+  ## The syntax for the command-line option/argument is similar to that of
+  ## the manifest files but not exactly the same:
+  ## 
+  ## - Arguments are split on ':' instead of whitespace.
+  ## - Quoting, escapes and parameter expansion are not supported.
+  ## - The flags/settings are put at the end (last field) instead 
+  ##   of the first field.
+  ## - The base directory is always the current directory.
+  ## 
+  ## The code to parse the flags/settings is complicated enough that this
+  ## proc just translates the command-line options to their equivalents
+  ## in the manifest file and then delegates to parseManifestEntry.
+
+  op = default(Op)
+
+  proc fail(msg: string) =
+    raise (ref ParseError)(msg: msg)
+
+  var opField: string
+  var maxArity: int
+
+  # Translate command-line option name to FlagName. 
+  # Because the other flags/settings come in the last field, this 
+  # proc needs to determine the arity of the selected operation
+  # in order to move the flags/settings into the first field
+  # (to pass to parseManifestEntry).
+  case cmd:
+  of "--ro-bind": opField = $FlagName.ro; maxArity = 2
+  of "--rw-bind": opField = $FlagName.rw; maxArity = 2
+  of "--dev-bind": opField = $FlagName.dev; maxArity = 2
+  of "--tmpfs": opField = $FlagName.tmpfs; maxArity = 1
+  of "--dir": opField = $FlagName.dir; maxArity = 1
+  of "--symlink": opField = $FlagName.symlink; maxArity = 2
+  else: fail("unrecognized option for mount/filesystem operation")
+
+  var fields = arg.split(':')
+  let baseDir = getCurrentDir()
+
+  try:
+    if fields.len > maxArity + 1:
+      fail(fmt"too many arguments for {cmd}")
+
+    if fields.len == maxArity + 1:
+      opField = opField & "," & fields[maxArity]
+      fields.delete(maxArity..maxArity)
+
+    op = parseManifestEntry(baseDir, opField, fields)
+
+    # Special case: "--symlink" gets interpreted as a bind operation
+    # when "ro", "rw", "dev" are present in the options field,
+    # which we do not want. 
+    if cmd == "--symlink" and op.kind != OpKind.opSymlink:
+      fail("ro, rw, dev are not allowed flags")
+
+    return true
+
+  except ParseError as e:
+    onError(0, e.column, e.msg)
+    return false
