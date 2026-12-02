@@ -71,6 +71,9 @@ import ./mount
 import ./manifest
 import ./fs_utils
 
+## The version in Git, reported in --version command-line option
+const GitVersion {.strdefine.} = "(unknown version)"
+
 ## Internal configuration of agent-box.
 ## 
 ## Some members are duplicated from [Config], and get their values copied.
@@ -245,7 +248,8 @@ Usage: agent-box [OPTIONS] [--] [program args...]
                              a monitor or init process. Other processes
                              remain visible in /proc, but can't be signalled.
   -d, --dry-run              Show the sandbox plan instead of running it
-      --help                 Show this help
+      --version              Display the version of this software
+      --help                 Display this help
 
 When agent-box is PID 1 already (e.g. systemd's PrivatePIDs=yes), it uses
 that PID namespace instead of creating one: no monitor, and it becomes
@@ -263,12 +267,11 @@ type Options = object
   pidEnv: seq[string]
   stopTimeout: float
   command: seq[string]
+  showVersion, showHelp: bool
 
-proc parseCommandLine(progName: string, args: seq[string], showUsage: out bool): Options =
+proc parseCommandLine(progName: string, args: seq[string]): Options =
   ## Parse command-line arguments into a new instance `Options`.
   result.stopTimeout = 5
-
-  showUsage = false
 
   var errorCount = 0
   var i = 0
@@ -363,7 +366,8 @@ proc parseCommandLine(progName: string, args: seq[string], showUsage: out bool):
     of "--no-init": result.noInit = true
     of "--no-pid-ns": result.noPidNs = true
     of "-d", "--dry-run": result.dryRun = true
-    of "--help": showUsage = true
+    of "--version": result.showVersion = true
+    of "--help": result.showHelp = true
     else: 
       reportError("unknown option", arg)
 
@@ -371,7 +375,7 @@ proc parseCommandLine(progName: string, args: seq[string], showUsage: out bool):
       reportError("option does not accept an argument", arg)
 
   # Stop the program if there are any problems with the arguments.
-  # Note that --help (showUsage) is ignored if it is mixed with bad
+  # Note that --help (result.showHelp) is ignored if it is mixed with bad
   # options.  Linux programs are not consistent, but at least many
   # GNU tools like /bin/ls behaves the same as agent-box currently,
   # in this respect.
@@ -626,10 +630,12 @@ proc setUpSandbox(c: var Config) =
 
 proc main(progName: string, args: seq[string]) =
 
-  var showUsage: bool
-  let o = parseCommandLine(progName, args, showUsage)
-  if showUsage:
-    stdout.write(usage)
+  let o = parseCommandLine(progName, args)
+  if o.showHelp or o.showVersion:
+    if o.showVersion:
+      echo "agent-box " & $GitVersion
+    if o.showHelp:
+      stdout.write(usage)
     return
 
   var c = buildConfig(progName, o)
