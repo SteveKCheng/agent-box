@@ -1,4 +1,4 @@
-import std/[os, strutils, strformat, parseutils]
+import std/[os, sequtils, strutils, strformat, parseutils]
 import ./environment
 import ./mount
 import ./fs_utils
@@ -149,28 +149,23 @@ func parseStorageSize(input: string): int64 =
     raise (ref ParseError)(msg: fmt"invalid specification for a storage size: '{input}'")
   return value
 
-proc parseManifestEntry(baseDir: string, fields: seq[string]): Op =
+type 
+  ## Keywords in the manifest that are either present or not present, 
+  ## and do not take values
+  FlagName = enum 
+    dev, ro, rw, tmpfs, dir, symlink, children, `try`
+
+  ## Keywords in the manifest that take an argument
+  SettingName = enum 
+    perm, size
+
+proc parseManifestEntry(baseDir: string, opField: string, fields: seq[string]): Op =
   proc reportError(msg: string) {.noreturn.} =
     raise (ref ParseError)(msg: msg)
 
-  # Keywords in the manifest that are either present or not present, 
-  # and do not take values
-  type FlagName = enum 
-    dev, ro, rw, tmpfs, dir, symlink, children, `try`
   var flags: array[low(FlagName)..high(FlagName), bool]
-
-  # Keywords in the manifest that take an argument
-  type SettingName = enum 
-    perm, size
   var settings: array[low(SettingName)..high(SettingName), string]
-
   var consumedFields = newSeq[bool](fields.len)
-
-  # Shouldn't happen since configLines2 skips empty lines
-  if fields.len < 1: reportError("manifest entry must specify the operation")
-
-  let opField = fields[0]
-  consumedFields[0] = true
 
   # Parse flags and settings, in the following format:
   #   The specification field consists of one or more clauses, separated by comma.
@@ -227,18 +222,18 @@ proc parseManifestEntry(baseDir: string, fields: seq[string]): Op =
     ## Interpret the second field as a source path, and mark it as consumed.
     ## If the path is relative, it shall be relative to baseDir.
     if srcPath == "":
-      if fields.len < 2 or fields[1] == "": reportError("source path must be specified and non-empty")
-      srcPath = makeAbsolute(baseDir, fields[1])
-      consumedFields[1] = true
+      if fields.len < 1 or fields[0] == "": reportError("source path must be specified and non-empty")
+      srcPath = makeAbsolute(baseDir, fields[0])
+      consumedFields[0] = true
     return srcPath
   proc consumeDest(): string = 
     ## Interpret the third field as a destination path, and mark it as consumed, 
     ## if it exists.  If it does not exist, assume it is the same as the source path.
     ## If the path is relative, it shall be relative to baseDir.
-    if fields.len > 2: 
-      if fields[2] == "": reportError("destination path cannot be empty")
-      let destPath = makeAbsolute(baseDir, fields[2]) 
-      consumedFields[2] = true
+    if fields.len > 1: 
+      if fields[1] == "": reportError("destination path cannot be empty")
+      let destPath = makeAbsolute(baseDir, fields[1]) 
+      consumedFields[1] = true
       return destPath
     else:
       return consumeSrc()
@@ -273,10 +268,10 @@ proc parseManifestEntry(baseDir: string, fields: seq[string]): Op =
       Op(kind: opDir, dest: consumeSrc(),
          dirPerm: consumeSetting(SettingName.perm, UnixPermDefaultDir, parseUnixPerm))
     elif consumeFlag(FlagName.symlink): 
-      if fields.len < 3 or fields[1] == "": 
+      if fields.len < 2 or fields[0] == "": 
         reportError("symlink target and destination must be specified and non-empty")
-      consumedFields[1] = true
-      Op(kind: opSymlink, target: fields[1], dest: consumeDest())
+      consumedFields[0] = true
+      Op(kind: opSymlink, target: fields[0], dest: consumeDest())
     else:
       reportError("manifest entry does not specify any operation")
 
@@ -317,8 +312,11 @@ proc parseManifest*(manifestPath: string, subst: ParamSubst, onError: ManifestEr
 
   for (row, line) in configLines2(manifestPath):
     try:
-      let fields = splitManifestFields(line, subst)
-      items.add(parseManifestEntry(baseDir, fields))
+      var fields = splitManifestFields(line, subst)
+      if fields.len == 0: continue
+      let opField = fields[0]
+      fields.delete(0..0)
+      items.add(parseManifestEntry(baseDir, opField, fields))
 
     except ParseError as e:
       onError(row, e.column, e.msg)
