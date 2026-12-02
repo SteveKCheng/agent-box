@@ -90,27 +90,6 @@ proc splitManifestFields(line: string, subst: ParamSubst): seq[string] =
   commitField()
   return fields
 
-func makeAbsolute(baseDir: string, path: string): string = 
-  ## Ensure a path is absolute.
-  ## 
-  ## `baseDir` is assumed to be an absolute path.
-  ## 
-  ## The built-in `/` operator in Nim for paths calls [joinPath], which 
-  ## lexically reduces any path steps of `..`.  That is incorrect if a
-  ## step involves a symlink.  Therefore this function always does straight 
-  ## concatenation of `baseDir` and `path`, whenever `path` is relative.  
-  ## 
-  ## When the returned path is later opened by the Linux kernel, 
-  ## it will be properly resolved according to the standard and conventional
-  ## algorithm.
-  ## 
-  ## If `path` is already absolute, this function passes it out unchanged.
-  ## 
-  ## Here, by “absolute path” we mean only a path that is rooted, i.e. begins
-  ## with `/`.  There may be intermediate path steps of `..` which have
-  ## not been reduced.
-  if os.isAbsolute(path): path else: baseDir & "/" & path
-
 proc tryParseEnum[T: enum](input: string, value: out T): bool =
   ## Compare the input string to the string representation of the values of
   ## enum T, reporting whether a value matched and which one.
