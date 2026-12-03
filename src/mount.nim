@@ -141,14 +141,14 @@ proc fsContextMessage(fsFd: cint): string =
   # Each message is prefixed by its kind ("e ", "w ", "i ") and a space
   if n > 2: result = newString(n - 2); copyMem(addr result[0], addr buf[2], n - 2)
 
-proc mountFs*(rootFd: cint, fstype, dest: string, attrs: uint64, options = "") =
-  ## Mount a new instance of the filesystem `fstype` on `dest`, creating it as
-  ## a directory if necessary.  `attrs` are MOUNT_ATTR_* flags; `options` is a
+proc createFs*(fstype: string, attrs: uint64, options: string, dest: string): cint =
+  ## Create a new instance of the filesystem `fstype`, as a detached mount
+  ## (attached nowhere).  `attrs` are MOUNT_ATTR_* flags; `options` is a
   ## comma-separated list of options (each "key=value", or "key" for a flag).
-  ## `dest` is resolved within the directory `rootFd` (see fs_utils).
-  let targetFd = openOrCreateDirAt(rootFd, dest)
-  defer: discard posix.close(targetFd)
-
+  ## `dest` is where it is to be mounted, used only in error messages.
+  ##
+  ## Returns the file descriptor for the mount (O_CLOEXEC), which the caller
+  ## must close.  Closing it while the mount is still detached unmounts it.
   let fsFd = check(cint(syscall(SYS_fsopen, fstype.cstring, FSOPEN_CLOEXEC)),
                    "fsopen", fstype, path=dest)
   defer: discard posix.close(fsFd)
@@ -179,6 +179,15 @@ proc mountFs*(rootFd: cint, fstype, dest: string, attrs: uint64, options = "") =
 
   let mntFd = cint(syscall(SYS_fsmount, fsFd, FSMOUNT_CLOEXEC, cuint(attrs)))
   if mntFd < 0: fail("fsmount", "")
+  return mntFd
+
+proc mountFs*(rootFd: cint, fstype, dest: string, attrs: uint64, options = "") =
+  ## Mount a new instance of the filesystem `fstype` on `dest`, creating it as
+  ## a directory if necessary.  `attrs` and `options` are as for `createFs`.
+  ## `dest` is resolved within the directory `rootFd` (see fs_utils).
+  let targetFd = openOrCreateDirAt(rootFd, dest)
+  defer: discard posix.close(targetFd)
+  let mntFd = createFs(fstype, attrs, options, dest)
   defer: discard posix.close(mntFd)
 
   check(syscall(SYS_move_mount, mntFd, "".cstring, targetFd, "".cstring,

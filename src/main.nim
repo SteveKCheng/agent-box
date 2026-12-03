@@ -69,7 +69,6 @@ import ./environment
 import ./failure
 import ./mount
 import ./manifest
-import ./fs_utils
 
 ## The version in Git, reported in --version command-line option
 const GitVersion {.strdefine.} = "(unknown version)"
@@ -579,24 +578,34 @@ proc setUpSandbox(c: var Config) =
 
   c.procOp.prepare()
 
-  # New root on a tmpfs. We put it over /tmp, which hides the host's /tmp,
-  # but bind sources have already been opened above.
+  # The new root, on a tmpfs, is built while the host's filesystem is still the
+  # process's root, so that bind sources can be opened by their paths on the host.
+  # It is a detached mount (attached nowhere), referred to by `newRoot`, and
+  # destination paths are resolved within it (see fs_utils), so that nothing on
+  # the host can interfere with them.  Mounting onto a detached mount requires
+  # Linux 6.15.  (See notes/open-tree.md.)
   let origCwd = getCurrentDir()
-  mountFs(AT_FDCWD, "tmpfs", "/tmp", MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV, "mode=0755")
-  setCurrentDir("/tmp")
-  ensureDir(".old-root")
-  check(syscall(SYS_pivot_root, ".".cstring, ".old-root".cstring), "pivot_root")
-  setCurrentDir("/")
+  let newRoot = createFs("tmpfs", MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV, "mode=0755", "/")
+  defer: discard posix.close(newRoot)
 
-  # Set up /proc.  For technical reasons this must be done before unmounting /.old-root below.
-  c.procOp.applyOp(AT_FDCWD)
-
-  # Umount "/.old-root" now so that it cannot interfere with any of the user's destination paths.
-  check(umount2("/.old-root", MNT_DETACH), "umount2", "unmount old root")
-  removeDir("/.old-root")
+  # /proc first, so that the user's operations can mount over parts of it.
+  # (It no longer has to come before the old root is unmounted: the host's /proc
+  # is visible while the new root is built, which satisfies the kernel's check
+  # that a new proc mount doesn't reveal more than what is already visible.)
+  c.procOp.applyOp(newRoot)
 
   # Apply the user's mount operations.
-  for op in c.ops.mitems: op.applyOp(AT_FDCWD)
+  for op in c.ops.mitems: op.applyOp(newRoot)
+
+  # Switch to the new root.  It is attached over the host's root, then becomes
+  # the root with pivot_root(".", "."), which stacks the old root on top of it,
+  # at "/", to be unmounted straight away.  (See pivot_root(2).)
+  check(syscall(SYS_move_mount, newRoot, "".cstring, AT_FDCWD, "/".cstring,
+                MOVE_MOUNT_F_EMPTY_PATH), "move_mount", "attaching new root", path="/")
+  check(fchdir(newRoot), "fchdir", "changing to new root")
+  check(syscall(SYS_pivot_root, ".".cstring, ".".cstring), "pivot_root")
+  check(umount2(".", MNT_DETACH), "umount2", "unmounting old root")
+  check(chdir("/"), "chdir", path="/")
 
   # Lock the new root filesystem to read-only
   check(mount(nil, "/", nil, MS_REMOUNT or MS_BIND or MS_RDONLY or MS_NOSUID or MS_NODEV,

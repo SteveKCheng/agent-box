@@ -1,0 +1,6 @@
+# A symlink in the new root with an absolute target is resolved within the
+# new root, even though the new root is built while the host's root is the
+# process's root: these must not create anything in the host's /tmp
+symlink /tmp /t/esc
+dir /t/esc/agent-box-escape-test-dir
+ro ../scratch/tree/a.txt /t/esc/agent-box-escape-test-file

@@ -97,6 +97,15 @@ check "..: after following a symlink, for dir" "yes no" \
       "$(run $m 'echo $([ -d /t/a/made ] && echo yes || echo no) $([ -e /t/made ] && echo yes || echo no)')"
 check "..: after following a symlink, for a bind" "alpha" "$(run $m 'cat /t/a/new/a.txt')"
 
+echo "=== dest-escape.paths"
+m=dest-escape.paths
+rm -rf /tmp/agent-box-escape-test-dir /tmp/agent-box-escape-test-file
+check "absolute symlink in a destination: resolved in the sandbox" "yes alpha" \
+      "$(run $m 'echo $([ -d /tmp/agent-box-escape-test-dir ] && echo yes) $(cat /tmp/agent-box-escape-test-file)')"
+check "absolute symlink in a destination: nothing created on the host" "" \
+      "$(ls -d /tmp/agent-box-escape-test-* 2>/dev/null)"
+rm -rf /tmp/agent-box-escape-test-dir /tmp/agent-box-escape-test-file
+
 echo "=== dest-errors.paths"
 m=dest-errors.paths
 err_out=$(run $m 'echo ran') && rc=0 || rc=$?

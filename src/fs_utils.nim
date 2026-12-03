@@ -200,11 +200,6 @@ proc openOrCreateDirAt*(rootFd: cint, path: string, mode = DefaultDirMode,
 
   return dirFd
 
-proc ensureDir*(path: string, mode = DefaultDirMode, parentMode = DefaultDirMode) =
-  ## Ensure `path` is a directory, creating it and any missing ancestors,
-  ## resolving `path` normally.  See `openOrCreateDirAt` for details.
-  discard posix.close(openOrCreateDirAt(AT_FDCWD, path, mode, parentMode))
-
 proc ensureParentDirAt*(rootFd: cint, path: string,
                         parentMode = DefaultDirMode): tuple[dirFd: cint, name: string] =
   ## Ensure the directory containing `path` exists, creating it and any missing ancestors,
