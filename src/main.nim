@@ -80,7 +80,6 @@ const GitVersion {.strdefine.} = "(unknown version)"
 ## The internal configuration is semantically separate from the front-end options.
 type Config = object
     progName: string
-    procOp: Op                    # operation to set up /proc
     ops: seq[Op]
     env: seq[EnvSetting]
     command: seq[string]          # arguments vector to program to exec
@@ -476,12 +475,16 @@ proc buildConfig(progName: string, o: Options): Config =
     etcHostName = o.hostName
     c.hostName = etcHostName
 
-  # /proc is special: the sandbox needs the host's /proc to be visible even
-  # to mount a new /proc.  Also, when not creating a PID namespace, the sandbox
-  # cannot mount a new /proc but must bind the host's /proc.
-  c.procOp = if c.pidNs: Op(kind: opProc, dest: "/proc")
-             else:       Op(kind: opBind, src: "/proc", dest: "/proc",
-                            readOnly: false, optional: false)
+  # /proc needs special treatment: when not creating a PID namespace, the sandbox
+  # cannot mount a new /proc but must bind the host's /proc.  (Actually, even
+  # when creating a PID namespace, the host's /proc must be visible at the time
+  # of creating the sandbox's /proc, because of the kernel's deliberate security 
+  # check: the sandbox is not allowed to have a new /proc that the host did not 
+  # already expose.)
+  let procOp = if c.pidNs: Op(kind: opProc, dest: "/proc")
+               else:       Op(kind: opBind, src: "/proc", dest: "/proc",
+                              readOnly: false, optional: false)
+  c.ops.add(procOp)
 
   c.ops.addBasicDev()
 
@@ -594,14 +597,9 @@ proc setUpSandbox(c: var Config) =
   defer:
     if stagingParentFd >= 0: discard posix.close(stagingParentFd)
 
-  # /proc first, so that the user's operations can mount over parts of it.
-  # (It no longer has to come before the old root is unmounted: the host's /proc
-  # is visible while the new root is built, which satisfies the kernel's check
-  # that a new proc mount doesn't reveal more than what is already visible.)
-  # Then the user's operations, in order.
+  # Apply the mount/filesystem operations in the new root.
   try:
     try:
-      c.procOp.applyOp(newRoot)
       for op in c.ops: op.applyOp(newRoot)
     except SandboxError as e:
       reportSandboxError(c.progName, e[])
