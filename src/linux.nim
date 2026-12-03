@@ -26,6 +26,7 @@ const
 
   AT_FDCWD* = -100
   AT_SYMLINK_NOFOLLOW* = 0x100
+  AT_REMOVEDIR* = 0x200
   AT_EMPTY_PATH* = 0x1000
   AT_RECURSIVE* = 0x8000
   OPEN_TREE_CLONE* = 1
@@ -165,6 +166,7 @@ proc readlinkat*(dirfd: cint, pathname: string, target: out string): cint =
 proc openat*(dirfd: cint, pathname: cstring, flags: cint): cint {.importc, header: "<fcntl.h>".}
 proc openat*(dirfd: cint, pathname: cstring, flags: cint, mode: Mode): cint {.importc, header: "<fcntl.h>".}
 proc symlinkat*(target: cstring, newdirfd: cint, linkpath: cstring): cint {.importc, header: "<unistd.h>".}
+proc unlinkat*(dirfd: cint, pathname: cstring, flags: cint): cint {.importc, header: "<unistd.h>".}
 proc mkdirat*(dirfd: cint, pathname: cstring, mode: Mode): cint {.importc, header: "<sys/stat.h>".}
 proc fstatat*(dirfd: cint, pathname: cstring, buf: var Stat, flags: cint): cint {.importc, header: "<sys/stat.h>".}
 proc fdopendir*(dirfd: cint): ptr posix.DIR {.importc, header: "<dirent.h>", sideEffect.}

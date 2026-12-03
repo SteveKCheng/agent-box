@@ -69,6 +69,7 @@ import ./environment
 import ./failure
 import ./mount
 import ./manifest
+import ./fs_utils
 
 ## The version in Git, reported in --version command-line option
 const GitVersion {.strdefine.} = "(unknown version)"
@@ -567,13 +568,31 @@ proc setUpSandbox(c: var Config) =
 
   # The new root, on a tmpfs, is built while the host's filesystem is still the
   # process's root, so that bind sources can be opened by their paths on the host.
-  # It is a detached mount (attached nowhere), referred to by `newRoot`, and
-  # destination paths are resolved within it (see fs_utils), so that nothing on
-  # the host can interfere with them.  Mounting onto a detached mount requires
-  # Linux 6.15.  (See notes/open-tree.md.)
+  # It is referred to by `newRoot`, and destination paths are resolved within it
+  # (see fs_utils), so that nothing on the host can interfere with them.
+  # (See notes/open-tree.md.)
+  #
+  # The new root is a detached mount (attached nowhere) while it is built.
+  # Mounting onto a detached mount requires Linux 6.15.  On older kernels, the
+  # new root is attached to a temporary directory in TMPDIR (or /tmp) instead, in
+  # this process's mount namespace only, and the directory is removed afterwards.
   let origCwd = getCurrentDir()
   let newRoot = createFs("tmpfs", MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV, "mode=0755", "/")
   defer: discard posix.close(newRoot)
+
+  var stagingParentFd: cint = -1          # directory containing the temporary directory
+  var stagingName, stagingParent: string
+  if not canMountOnDetached():
+    stagingParent = getEnv("TMPDIR")
+    if stagingParent == "": stagingParent = "/tmp"
+    stagingParentFd = check(posix.open(stagingParent.cstring, O_PATH or O_DIRECTORY or O_CLOEXEC),
+                            "open", "opening directory for staging the new root", path=stagingParent)
+    stagingName = createUniqueDirAt(stagingParentFd, "agent-box.", pathForErrors=stagingParent)
+    check(syscall(SYS_move_mount, newRoot, "".cstring, stagingParentFd, stagingName.cstring,
+                  MOVE_MOUNT_F_EMPTY_PATH), "move_mount", "staging new root",
+          path=stagingParent & "/" & stagingName)
+  defer:
+    if stagingParentFd >= 0: discard posix.close(stagingParentFd)
 
   # /proc first, so that the user's operations can mount over parts of it.
   # (It no longer has to come before the old root is unmounted: the host's /proc
@@ -581,21 +600,37 @@ proc setUpSandbox(c: var Config) =
   # that a new proc mount doesn't reveal more than what is already visible.)
   # Then the user's operations, in order.
   try:
-    c.procOp.applyOp(newRoot)
-    for op in c.ops: op.applyOp(newRoot)
-  except SandboxError as e:
-    reportSandboxError(c.progName, e[])
-    raiseProgramError(ExitCode.mountError, "stopping after encountering errors in setting up filesystem")
+    try:
+      c.procOp.applyOp(newRoot)
+      for op in c.ops: op.applyOp(newRoot)
+    except SandboxError as e:
+      reportSandboxError(c.progName, e[])
+      raiseProgramError(ExitCode.mountError, "stopping after encountering errors in setting up filesystem")
+  except CatchableError:
+    # Don't leave the temporary directory behind on the host.  It is still the
+    # mount point of the new root, so that has to be unmounted first.
+    if stagingParentFd >= 0:
+      discard umount2((stagingParent & "/" & stagingName).cstring, MNT_DETACH)
+      discard unlinkat(stagingParentFd, stagingName.cstring, AT_REMOVEDIR)
+    raise
 
-  # Switch to the new root.  It is attached over the host's root, then becomes
-  # the root with pivot_root(".", "."), which stacks the old root on top of it,
-  # at "/", to be unmounted straight away.  (See pivot_root(2).)
-  check(syscall(SYS_move_mount, newRoot, "".cstring, AT_FDCWD, "/".cstring,
-                MOVE_MOUNT_F_EMPTY_PATH), "move_mount", "attaching new root", path="/")
+  # Switch to the new root.  If detached, it is attached over the host's root
+  # first.  It becomes the root with pivot_root(".", "."), which stacks the old
+  # root on top of it, at "/", to be unmounted straight away.  (See pivot_root(2).)
+  if stagingParentFd < 0:
+    check(syscall(SYS_move_mount, newRoot, "".cstring, AT_FDCWD, "/".cstring,
+                  MOVE_MOUNT_F_EMPTY_PATH), "move_mount", "attaching new root", path="/")
   check(fchdir(newRoot), "fchdir", "changing to new root")
   check(syscall(SYS_pivot_root, ".".cstring, ".".cstring), "pivot_root")
   check(umount2(".", MNT_DETACH), "umount2", "unmounting old root")
   check(chdir("/"), "chdir", path="/")
+
+  # The temporary directory is no longer a mount point, so it can be removed
+  # (through the descriptor, as the host's filesystem is no longer visible)
+  if stagingParentFd >= 0:
+    check(unlinkat(stagingParentFd, stagingName.cstring, AT_REMOVEDIR), "unlinkat",
+          "removing temporary directory for staging the new root",
+          path=stagingParent & "/" & stagingName)
 
   # Lock the new root filesystem to read-only
   check(mount(nil, "/", nil, MS_REMOUNT or MS_BIND or MS_RDONLY or MS_NOSUID or MS_NODEV,

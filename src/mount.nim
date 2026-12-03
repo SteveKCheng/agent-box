@@ -142,6 +142,21 @@ proc createFs*(fstype: string, attrs: uint64, options: string, dest: string): ci
   if mntFd < 0: fail("fsmount", "")
   return mntFd
 
+proc canMountOnDetached*(): bool =
+  ## Whether the kernel allows mounting onto a detached mount (Linux 6.15).
+  ## Tried with two small tmpfs instances.
+  when defined(agentBoxForceStaging):
+    return false    # for testing the fallback for older kernels
+  let a = createFs("tmpfs", 0, "size=4k", "<probe>")
+  defer: discard posix.close(a)
+  let b = createFs("tmpfs", 0, "size=4k", "<probe>")
+  defer: discard posix.close(b)
+  if syscall(SYS_move_mount, b, "".cstring, a, "".cstring,
+             MOVE_MOUNT_F_EMPTY_PATH or MOVE_MOUNT_T_EMPTY_PATH) == 0:
+    return true
+  if errno == EINVAL: return false
+  raiseSandboxError("move_mount", "checking if mounting onto a detached mount is supported")
+
 proc mountFs*(rootFd: cint, fstype, dest: string, attrs: uint64, options = "") =
   ## Mount a new instance of the filesystem `fstype` on `dest`, creating it as
   ## a directory if necessary.  `attrs` and `options` are as for `createFs`.

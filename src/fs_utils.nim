@@ -29,7 +29,7 @@
 # A consequence (accepted) is that `x/../y` creates `x` if it does not exist,
 # since the kernel needs `x` to exist to resolve `x/..`.
 
-import std/posix
+import std/[posix, sysrand, strutils]
 import ./failure
 import ./linux
 
@@ -259,3 +259,16 @@ proc openOrCreateFileAt*(rootFd: cint, path: string, mode: Mode,
     inc retries
     if retries >= maxStepRetries:
       raiseErrno(EAGAIN, "openat", "file keeps changing while being created", path)
+
+proc createUniqueDirAt*(parentFd: cint, prefix: string, mode = Mode(0o700),
+                        pathForErrors: string): string =
+  ## Create a new directory, with a unique name starting with `prefix`, in
+  ## the directory `parentFd`, like `mkdtemp(3)` but relative to a descriptor.
+  ## Returns the name.  `pathForErrors` is the path of `parentFd`.
+  for attempt in 1..maxStepRetries:
+    var name = prefix
+    for b in urandom(6): name.add(toHex(b))
+    if mkdirat(parentFd, name.cstring, mode) == 0: return name
+    if errno != EEXIST:
+      raiseSandboxError("mkdirat", "creating a directory with a unique name", pathForErrors)
+  raiseErrno(EEXIST, "mkdirat", "could not find a unique name for a directory", pathForErrors)
