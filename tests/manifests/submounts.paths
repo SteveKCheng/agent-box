@@ -1,3 +1,3 @@
 # Used where ../scratch/subm/m has a tmpfs mounted on it
 ro ../scratch/subm /t/whole
-ro,children ../scratch/subm /t/c
+ro,children,symlink ../scratch/subm /t/c

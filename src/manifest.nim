@@ -219,26 +219,23 @@ proc parseManifestEntry(baseDir: string, opField: string, fields: seq[string]): 
 
   let op =
     if consumeFlag(FlagName.dev):
-      let children = consumeFlag(FlagName.children)
       Op(kind: opBind, src: consumeSrc(), dest: consumeDest(), 
          devices: true, 
          optional: consumeFlag(FlagName.`try`), 
-         children: children,
-         noFollowSymlink: consumeFlag(FlagName.symlink) or children)
+         children: consumeFlag(FlagName.children),
+         noFollowSymlink: consumeFlag(FlagName.symlink))
     elif consumeFlag(FlagName.ro): 
-      let children = consumeFlag(FlagName.children)
       Op(kind: opBind, src: consumeSrc(), dest: consumeDest(),
          readOnly: true, 
          optional: consumeFlag(FlagName.`try`), 
-         children: children,
-         noFollowSymlink: consumeFlag(FlagName.symlink) or children)
+         children: consumeFlag(FlagName.children),
+         noFollowSymlink: consumeFlag(FlagName.symlink))
     elif consumeFlag(FlagName.rw): 
-      let children = consumeFlag(FlagName.children)
       Op(kind: opBind, src: consumeSrc(), dest: consumeDest(),
          readOnly: false, 
          optional: consumeFlag(FlagName.`try`), 
-         children: children,
-         noFollowSymlink: consumeFlag(FlagName.symlink) or children)
+         children: consumeFlag(FlagName.children),
+         noFollowSymlink: consumeFlag(FlagName.symlink))
     elif consumeFlag(FlagName.tmpfs): 
       Op(kind: opTmpfs, dest: consumeSrc(), 
          tmpfsPerm: consumeSetting(SettingName.perm, UnixPermDefaultDir, parseUnixPerm),
