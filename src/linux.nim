@@ -88,6 +88,7 @@ const
 
   O_DIRECTORY* = cint(0o200000)
   O_NOFOLLOW* = cint(0o400000)
+  RESOLVE_IN_ROOT* = 0x10'u64
 
 var
   SYS_clone* {.importc, header: "<sys/syscall.h>".}: clong
@@ -95,6 +96,7 @@ var
   SYS_open_tree* {.importc, header: "<sys/syscall.h>".}: clong
   SYS_move_mount* {.importc, header: "<sys/syscall.h>".}: clong
   SYS_mount_setattr* {.importc, header: "<sys/syscall.h>".}: clong
+  SYS_openat2* {.importc, header: "<sys/syscall.h>".}: clong
   SYS_fsopen* {.importc, header: "<sys/syscall.h>".}: clong
   SYS_fsconfig* {.importc, header: "<sys/syscall.h>".}: clong
   SYS_fsmount* {.importc, header: "<sys/syscall.h>".}: clong
@@ -108,6 +110,8 @@ type
     handledAccessFs*, handledAccessNet*, scoped*: uint64
   MountAttr* = object
     attrSet*, attrClr*, propagation*, usernsFd*: uint64
+  OpenHow* = object        # struct open_how, for openat2
+    flags*, mode*, resolve*: uint64
   IfReq* = object          # struct ifreq, only the part we use
     name*: array[16, char]
     flags*: cshort

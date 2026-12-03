@@ -1,7 +1,7 @@
 # ------------------------------------------------------------- Filesystem utilities
 #
 # Replacements for procedures in Nim's `os` module whose behavior is not what
-# agent-box wants.  See notes/paths.md.
+# agent-box wants.  See notes/paths.md and notes/open-tree.md.
 #
 # `os.createDir` has these problems:
 #
@@ -13,12 +13,18 @@
 #     EEXIST, so concurrent changes to the filesystem (e.g. by the host, inside
 #     a read-write bind mount) can make it act on something else.
 #
-# `ensureDir` walks the path one step at a time with `openat`, holding a file
-# descriptor to the directory reached so far, and creates missing steps with
-# `mkdirat` relative to that descriptor.  Each step is resolved by the kernel,
-# exactly as `open` would resolve the whole path: symbolic links are followed,
-# and `..` goes to the parent of the directory actually reached.  Nothing is
-# normalized lexically.
+# The procedures here create directories and files with `mkdirat` and `openat`
+# relative to a file descriptor for the containing directory, so that what is
+# created is exactly what was looked up.  Each path is resolved by the kernel,
+# without lexical normalization: symbolic links are followed, and `..` goes to
+# the parent of the directory actually reached.
+#
+# Paths are resolved within a root directory given as a file descriptor,
+# `rootFd`, as if it were the root directory (`openat2` with RESOLVE_IN_ROOT):
+# absolute paths, absolute symbolic links and `..` cannot lead out of it.  This
+# is for building the sandbox's new root while the process's root is still the
+# host's: a symbolic link created in the new root must not lead to the host.
+# `rootFd` may be AT_FDCWD, to resolve paths normally instead.
 #
 # A consequence (accepted) is that `x/../y` creates `x` if it does not exist,
 # since the kernel needs `x` to exist to resolve `x/..`.
@@ -95,19 +101,22 @@ proc splitLast*(path: string): tuple[dir, name: string] =
   let dir = if sep < 0: "." elif dirEnd == 0: "/" else: path.substr(0, dirEnd - 1)
   return (dir, name)
 
-proc joinForErrors(base, path: string): string =
-  ## The path to show in error messages, for `path` relative to a directory `base`
-  if base.len == 0 or (path.len > 0 and path[0] == '/'): path
-  elif path.len == 0: base
-  else: base & "/" & path
-
-proc openOrCreateDirAt*(atFd: cint, path: string, mode = DefaultDirMode,
-                        parentMode = DefaultDirMode, basePath = ""): cint =
-  ## Open the directory `path`, creating it and any missing ancestors.
+proc openInRoot*(rootFd: cint, path: string, flags: cint, mode = Mode(0)): cint =
+  ## Like `openat(2)`, but `path` is resolved within the directory `rootFd`
+  ## as if it were the root directory (`openat2` with RESOLVE_IN_ROOT).
+  ## If `rootFd` is AT_FDCWD, `path` is resolved normally instead.
   ##
-  ## A relative `path` is resolved from the directory `atFd`, which may be
-  ## AT_FDCWD.  `basePath` is the path of that directory, used only in error
-  ## messages.
+  ## `mode` is used only with O_CREAT.  Returns -1, with errno set, on failure.
+  if rootFd == AT_FDCWD:
+    return openat(AT_FDCWD, path.cstring, flags, mode)
+  var how = OpenHow(flags: uint64(cast[cuint](flags)), resolve: RESOLVE_IN_ROOT,
+                    mode: if (flags and O_CREAT) != 0: uint64(mode) else: 0'u64)
+  return cint(syscall(SYS_openat2, rootFd, path.cstring, addr how, sizeof(how)))
+
+proc openOrCreateDirAt*(rootFd: cint, path: string, mode = DefaultDirMode,
+                        parentMode = DefaultDirMode): cint =
+  ## Open the directory `path`, creating it and any missing ancestors.
+  ## `path` is resolved within `rootFd` (see the top of this file).
   ##
   ## Returns a file descriptor (O_CLOEXEC) to the directory, which the caller must
   ## close.  It is suitable as the `dirfd` of the `*at` system calls.  It may
@@ -122,12 +131,11 @@ proc openOrCreateDirAt*(atFd: cint, path: string, mode = DefaultDirMode,
   ## exists but is not a directory (after following symbolic links) gives
   ## ENOTDIR, and a dangling symbolic link gives ENOENT.
   if path.len == 0:
-    raiseErrno(ENOENT, "openat", "empty path for directory", basePath)
+    raiseErrno(ENOENT, "openat", "empty path for directory", path)
 
-  var dirFd = check(openat(if path[0] == '/': cint(AT_FDCWD) else: atFd,
-                           (if path[0] == '/': "/" else: ".").cstring,
-                           O_PATH or O_DIRECTORY or O_CLOEXEC),
-                    "openat", "opening start of path", path=joinForErrors(basePath, path))
+  var dirFd = check(openInRoot(rootFd, if path[0] == '/': "/" else: ".",
+                               O_PATH or O_DIRECTORY or O_CLOEXEC),
+                    "openat", "opening start of path", path=path)
 
   # Locate the next step in `path`, from position `i`
   var i = 0
@@ -137,7 +145,7 @@ proc openOrCreateDirAt*(atFd: cint, path: string, mode = DefaultDirMode,
     var j = i
     while j < path.len and path[j] != '/': inc j
     let name = path.substr(i, j - 1)
-    let prefix = joinForErrors(basePath, path.substr(0, j - 1))
+    let prefix = path.substr(0, j - 1)
     var k = j
     while k < path.len and path[k] == '/': inc k
     let isLast = k >= path.len
@@ -147,8 +155,10 @@ proc openOrCreateDirAt*(atFd: cint, path: string, mode = DefaultDirMode,
 
     var retries = 0
     while true:
-      # Try to open an existing directory (following symlinks)
-      let nextFd = openat(dirFd, name.cstring, O_PATH or O_DIRECTORY or O_CLOEXEC)
+      # Try to open an existing directory (following symlinks).  The whole prefix
+      # is resolved from rootFd, not just this step from dirFd: a symlink here
+      # could have an absolute target, which must be resolved within rootFd.
+      let nextFd = openInRoot(rootFd, prefix, O_PATH or O_DIRECTORY or O_CLOEXEC)
       if nextFd >= 0:
         discard posix.close(dirFd)
         dirFd = nextFd
@@ -157,7 +167,8 @@ proc openOrCreateDirAt*(atFd: cint, path: string, mode = DefaultDirMode,
         closeKeepErrno(dirFd)
         raiseSandboxError("openat", "opening directory", prefix)
 
-      # Not found: try to create it.  The initial mode lets us open it to fchmod.
+      # Not found: try to create it in the directory reached by the previous step.
+      # The initial mode lets us open it to fchmod.
       if mkdirat(dirFd, name.cstring, Mode(0o700)) == 0:
         # Open what we just created, without following a symlink that might
         # have replaced it in the meantime.  O_RDONLY (not O_PATH) for fchmod.
@@ -189,66 +200,67 @@ proc openOrCreateDirAt*(atFd: cint, path: string, mode = DefaultDirMode,
 
   return dirFd
 
-proc openOrCreateDir*(path: string, mode = DefaultDirMode,
-                      parentMode = DefaultDirMode): cint =
-  ## `openOrCreateDirAt` relative to the current directory
-  openOrCreateDirAt(AT_FDCWD, path, mode, parentMode)
-
 proc ensureDir*(path: string, mode = DefaultDirMode, parentMode = DefaultDirMode) =
-  ## Ensure `path` is a directory, creating it and any missing ancestors.
-  ## See `openOrCreateDir` for details.
-  discard posix.close(openOrCreateDir(path, mode, parentMode))
+  ## Ensure `path` is a directory, creating it and any missing ancestors,
+  ## resolving `path` normally.  See `openOrCreateDirAt` for details.
+  discard posix.close(openOrCreateDirAt(AT_FDCWD, path, mode, parentMode))
 
-proc ensureParentDirAt*(atFd: cint, path: string, parentMode = DefaultDirMode,
-                         basePath = ""): tuple[dirFd: cint, name: string] =
+proc ensureParentDirAt*(rootFd: cint, path: string,
+                        parentMode = DefaultDirMode): tuple[dirFd: cint, name: string] =
   ## Ensure the directory containing `path` exists, creating it and any missing ancestors,
-  ## for creating `path` itself afterwards.
+  ## for creating `path` itself afterwards.  `path` is resolved within `rootFd`.
   ##
   ## Returns a descriptor to the containing directory, which the caller must close,
   ## and the name of `path`'s last step, to pass to `mkdirat`, `symlinkat`, `openat`,
-  ## `move_mount`, etc.  This replaces `createDir(path.parentDir)`, which
-  ## normalizes `..` lexically.
+  ## etc.  This replaces `createDir(path.parentDir)`, which normalizes `..` lexically.
   ##
-  ## A relative `path` is resolved from the directory `atFd`, which may be
-  ## AT_FDCWD; `basePath` is as for `openOrCreateDirAt`.
+  ## Do not follow a symbolic link at `name` relative to the returned descriptor
+  ## (e.g. with `openat` without O_NOFOLLOW or O_EXCL), since its target would not
+  ## be resolved within `rootFd`; use `openInRoot` with the whole path for that.
   let (dir, name) = splitLast(path)
-  return (openOrCreateDirAt(atFd, dir, parentMode, parentMode, basePath), name)
+  return (openOrCreateDirAt(rootFd, dir, parentMode, parentMode), name)
 
-proc openOrCreateFileAt*(dirFd: cint, name: string, mode: Mode, pathForErrors: string): cint =
-  ## Open the file `name` in the directory `dirFd`, creating it empty if it
-  ## does not exist, e.g. as a mount point.  A symbolic link is followed.
+proc openOrCreateFileAt*(rootFd: cint, path: string, mode: Mode,
+                         parentMode = DefaultDirMode): cint =
+  ## Open the file `path`, creating it empty if it does not exist, e.g. as a
+  ## mount point, along with any missing ancestor directories.  `path` is
+  ## resolved within `rootFd`; a symbolic link is followed.
   ##
   ## Returns an O_PATH descriptor (O_CLOEXEC), which the caller must close.
   ## The file gets exactly `mode` if it is created.  Raises SandboxError if
   ## the file is a directory (EISDIR), or a dangling symbolic link (ENOENT).
   var retries = 0
   while true:
-    let fd = openat(dirFd, name.cstring, O_PATH or O_CLOEXEC)
+    let fd = openInRoot(rootFd, path, O_PATH or O_CLOEXEC)
     if fd >= 0:
       var st: Stat
       if fstat(fd, st) < 0:
         closeKeepErrno(fd)
-        raiseSandboxError("fstat", "checking file", pathForErrors)
+        raiseSandboxError("fstat", "checking file", path)
       if S_ISDIR(st.st_mode):
         discard posix.close(fd)
-        raiseErrno(EISDIR, "openat", "expected a file, not a directory", pathForErrors)
+        raiseErrno(EISDIR, "openat", "expected a file, not a directory", path)
       return fd
     if errno != ENOENT:
-      raiseSandboxError("openat", "opening file", pathForErrors)
+      raiseSandboxError("openat", "opening file", path)
 
-    # O_EXCL: do not follow a symlink, which might have been swapped in
-    let newFd = openat(dirFd, name.cstring, O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC, mode)
-    if newFd >= 0:
-      if fchmod(newFd, mode) < 0:
-        closeKeepErrno(newFd)
-        raiseSandboxError("fchmod", "setting mode of file just created", pathForErrors)
-      return newFd
-    if errno != EEXIST:
-      raiseSandboxError("openat", "creating file", pathForErrors)
+    let (parentFd, name) = ensureParentDirAt(rootFd, path, parentMode)
+    try:
+      # O_EXCL: do not follow a symlink, which might have been swapped in
+      let newFd = openat(parentFd, name.cstring, O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC, mode)
+      if newFd >= 0:
+        if fchmod(newFd, mode) < 0:
+          closeKeepErrno(newFd)
+          raiseSandboxError("fchmod", "setting mode of file just created", path)
+        return newFd
+      if errno != EEXIST:
+        raiseSandboxError("openat", "creating file", path)
 
-    var st: Stat
-    if fstatat(dirFd, name.cstring, st, AT_SYMLINK_NOFOLLOW) == 0 and S_ISLNK(st.st_mode):
-      raiseErrno(ENOENT, "openat", "dangling symbolic link in place of file", pathForErrors)
+      var st: Stat
+      if fstatat(parentFd, name.cstring, st, AT_SYMLINK_NOFOLLOW) == 0 and S_ISLNK(st.st_mode):
+        raiseErrno(ENOENT, "openat", "dangling symbolic link in place of file", path)
+    finally:
+      closeKeepErrno(parentFd)
     inc retries
     if retries >= maxStepRetries:
-      raiseErrno(EAGAIN, "openat", "file keeps changing while being created", pathForErrors)
+      raiseErrno(EAGAIN, "openat", "file keeps changing while being created", path)
