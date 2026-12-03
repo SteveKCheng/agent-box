@@ -141,11 +141,12 @@ proc fsContextMessage(fsFd: cint): string =
   # Each message is prefixed by its kind ("e ", "w ", "i ") and a space
   if n > 2: result = newString(n - 2); copyMem(addr result[0], addr buf[2], n - 2)
 
-proc mountFs*(fstype, dest: string, attrs: uint64, options = "") =
+proc mountFs*(rootFd: cint, fstype, dest: string, attrs: uint64, options = "") =
   ## Mount a new instance of the filesystem `fstype` on `dest`, creating it as
   ## a directory if necessary.  `attrs` are MOUNT_ATTR_* flags; `options` is a
   ## comma-separated list of options (each "key=value", or "key" for a flag).
-  let targetFd = openOrCreateDirAt(AT_FDCWD, dest)
+  ## `dest` is resolved within the directory `rootFd` (see fs_utils).
+  let targetFd = openOrCreateDirAt(rootFd, dest)
   defer: discard posix.close(targetFd)
 
   let fsFd = check(cint(syscall(SYS_fsopen, fstype.cstring, FSOPEN_CLOEXEC)),
@@ -243,19 +244,22 @@ proc bindSingleSource(srcFd: cint, srcPath: string, rootFd: cint, destPath: stri
                 MOVE_MOUNT_F_EMPTY_PATH or MOVE_MOUNT_T_EMPTY_PATH),
         "move_mount", path=destPath)
 
-proc applyOp*(op: var Op) =
+proc applyOp*(op: var Op, rootFd: cint) =
+  ## Apply the operation, with destination paths resolved within the directory
+  ## `rootFd`, the sandbox's new root (see fs_utils).
   if op.ignoreIfDestExists:
-    # Roughly speaking, skip if the destination exists.  We use `lstat` instead of `stat`
-    # so that a broken symlink (in the final path step) counts as existence, and we do
-    # not try to overwrite it.  If intermediate path steps are broken, `lstat` returns
-    # `ENOENT`, so that here we cannot distinguish that condition from when only the final 
-    # path component does not exist, but an error should come out as the current operation 
-    # gets applied.
-    var st: Stat
-    let status = posix.lstat(op.dest.cstring, st)
-    if status == 0: return
+    # Roughly speaking, skip if the destination exists.  We use O_NOFOLLOW (like `lstat`
+    # instead of `stat`) so that a broken symlink (in the final path step) counts as
+    # existence, and we do not try to overwrite it.  If intermediate path steps are broken,
+    # this fails with `ENOENT`, so that here we cannot distinguish that condition from when
+    # only the final path component does not exist, but an error should come out as the
+    # current operation gets applied.
+    let fd = openInRoot(rootFd, op.dest, O_PATH or O_NOFOLLOW or O_CLOEXEC)
+    if fd >= 0:
+      discard posix.close(fd)
+      return
     if errno != ENOENT:
-      check(status, "stat", "checking if destination already exists", path=op.dest)
+      raiseSandboxError("openat", "checking if destination already exists", path=op.dest)
 
   case op.kind
   of opBind:
@@ -278,7 +282,7 @@ proc applyOp*(op: var Op) =
       defer: discard posix.closedir(dir)
 
       # The destination directory, in which the children are mounted
-      discard posix.close(openOrCreateDirAt(AT_FDCWD, op.dest))
+      discard posix.close(openOrCreateDirAt(rootFd, op.dest))
 
       # Loop over immediate directory entries except "." and ".."
       while true:
@@ -307,41 +311,42 @@ proc applyOp*(op: var Op) =
           raiseSandboxError("open_tree", "opening a child entry as the bind source", path=srcPath)
         defer: discard posix.close(fileFd)
 
-        bindSingleSource(fileFd, srcPath, AT_FDCWD, op.dest & "/" & $fileName,
+        bindSingleSource(fileFd, srcPath, rootFd, op.dest & "/" & $fileName,
                          op.readOnly, op.devices)
 
     # Bind the source directory/file/symlink itself
     else:
-      bindSingleSource(bindSource.fd, op.src, AT_FDCWD, op.dest, op.readOnly, op.devices)
+      bindSingleSource(bindSource.fd, op.src, rootFd, op.dest, op.readOnly, op.devices)
 
   of opDir:
-    discard posix.close(openOrCreateDirAt(AT_FDCWD, op.dest, Mode(op.dirPerm.uint16)))
+    discard posix.close(openOrCreateDirAt(rootFd, op.dest, Mode(op.dirPerm.uint16)))
 
   of opTmpfs:
     var mountStr = "mode=0" & $op.tmpFsPerm
     if op.size >= 0: mountStr.add(fmt",size={op.size}")
-    mountFs("tmpfs", op.dest, MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV, mountStr)
+    mountFs(rootFd, "tmpfs", op.dest, MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV, mountStr)
 
   of opSymlink:
-    let (parentFd, name) = ensureParentDirAt(AT_FDCWD, op.dest)
+    let (parentFd, name) = ensureParentDirAt(rootFd, op.dest)
     defer: discard posix.close(parentFd)
     check(symlinkat(op.target.cstring, parentFd, name.cstring), "symlinkat", path=op.dest)
 
   of opFile:
-    let (parentFd, name) = ensureParentDirAt(AT_FDCWD, op.dest)
-    defer: discard posix.close(parentFd)
+    discard posix.close(ensureParentDirAt(rootFd, op.dest).dirFd)
+    # Opened by the whole path, so that a symlink in the last step (which is followed,
+    # as with open(2)) is resolved within rootFd
     let mode = Mode(op.fileMode.uint16)
-    let fd = check(openat(parentFd, name.cstring, O_WRONLY or O_CREAT or O_TRUNC or O_CLOEXEC, mode),
+    let fd = check(openInRoot(rootFd, op.dest, O_WRONLY or O_CREAT or O_TRUNC or O_CLOEXEC, mode),
                    "openat", "creating file", path=op.dest)
     defer: discard posix.close(fd)
     writeAll(fd, op.content, op.dest)
     check(fchmod(fd, mode), "fchmod", path=op.dest)
 
   of opProc:
-    mountFs("proc", op.dest, MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV or MOUNT_ATTR_NOEXEC)
+    mountFs(rootFd, "proc", op.dest, MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV or MOUNT_ATTR_NOEXEC)
 
   of opDevpts:
-    mountFs("devpts", op.dest, MOUNT_ATTR_NOSUID or MOUNT_ATTR_NOEXEC, "newinstance,ptmxmode=0666,mode=620")
+    mountFs(rootFd, "devpts", op.dest, MOUNT_ATTR_NOSUID or MOUNT_ATTR_NOEXEC, "newinstance,ptmxmode=0666,mode=620")
 
   of opMqueue:
-    mountFs("mqueue", op.dest, MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV or MOUNT_ATTR_NOEXEC)
+    mountFs(rootFd, "mqueue", op.dest, MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV or MOUNT_ATTR_NOEXEC)

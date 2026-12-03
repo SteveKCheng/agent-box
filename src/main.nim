@@ -582,21 +582,21 @@ proc setUpSandbox(c: var Config) =
   # New root on a tmpfs. We put it over /tmp, which hides the host's /tmp,
   # but bind sources have already been opened above.
   let origCwd = getCurrentDir()
-  mountFs("tmpfs", "/tmp", MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV, "mode=0755")
+  mountFs(AT_FDCWD, "tmpfs", "/tmp", MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV, "mode=0755")
   setCurrentDir("/tmp")
   ensureDir(".old-root")
   check(syscall(SYS_pivot_root, ".".cstring, ".old-root".cstring), "pivot_root")
   setCurrentDir("/")
 
   # Set up /proc.  For technical reasons this must be done before unmounting /.old-root below.
-  c.procOp.applyOp()
+  c.procOp.applyOp(AT_FDCWD)
 
   # Umount "/.old-root" now so that it cannot interfere with any of the user's destination paths.
   check(umount2("/.old-root", MNT_DETACH), "umount2", "unmount old root")
   removeDir("/.old-root")
 
   # Apply the user's mount operations.
-  for op in c.ops.mitems: op.applyOp()
+  for op in c.ops.mitems: op.applyOp(AT_FDCWD)
 
   # Lock the new root filesystem to read-only
   check(mount(nil, "/", nil, MS_REMOUNT or MS_BIND or MS_RDONLY or MS_NOSUID or MS_NODEV,
