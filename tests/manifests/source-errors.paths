@@ -1,0 +1,2 @@
+# A bind source that does not exist, without "try"
+ro ../scratch/does-not-exist /t/x

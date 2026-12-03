@@ -110,8 +110,17 @@ echo "=== dest-errors.paths"
 m=dest-errors.paths
 err_out=$(run $m 'echo ran') && rc=0 || rc=$?
 check "path step not a directory: reported" \
-      "../agent-box: -: error: Not a directory: opening directory: /t/file" "$err_out"
-check "path step not a directory: exit status" 10 "$rc"
+"../agent-box: -: error: Not a directory: opening directory: /t/file
+../agent-box: stopping after encountering errors in setting up filesystem" "$err_out"
+check "path step not a directory: exit status" 3 "$rc"
+
+echo "=== source-errors.paths"
+m=source-errors.paths
+err_out=$(run $m 'echo ran') && rc=0 || rc=$?
+check "missing bind source: reported" \
+"../agent-box: -: error: No such file or directory: $PWD/manifests/../scratch/does-not-exist
+../agent-box: stopping after encountering errors in setting up filesystem" "$err_out"
+check "missing bind source: exit status" 3 "$rc"
 
 echo "=== errors.paths"
 m=errors.paths

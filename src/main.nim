@@ -565,19 +565,6 @@ proc setUpSandbox(c: var Config) =
   # Don't propagate our mounts back to the host
   check(mount(nil, "/", nil, MS_SLAVE or MS_REC, nil), "mount", "setting as slave mount", path="/")
 
-  # Prepare to set up filesystem while host's filesystem is visible
-  var errorCount = 0
-  for op in c.ops.mitems:
-    try:
-      op.prepare()
-    except SandboxError as e:
-      inc errorCount
-      reportSandboxError(c.progName, e[])
-  if errorCount > 0:
-    raiseProgramError(ExitCode.mountError, "stopping after encountering errors in setting up filesystem")
-
-  c.procOp.prepare()
-
   # The new root, on a tmpfs, is built while the host's filesystem is still the
   # process's root, so that bind sources can be opened by their paths on the host.
   # It is a detached mount (attached nowhere), referred to by `newRoot`, and
@@ -592,10 +579,13 @@ proc setUpSandbox(c: var Config) =
   # (It no longer has to come before the old root is unmounted: the host's /proc
   # is visible while the new root is built, which satisfies the kernel's check
   # that a new proc mount doesn't reveal more than what is already visible.)
-  c.procOp.applyOp(newRoot)
-
-  # Apply the user's mount operations.
-  for op in c.ops.mitems: op.applyOp(newRoot)
+  # Then the user's operations, in order.
+  try:
+    c.procOp.applyOp(newRoot)
+    for op in c.ops: op.applyOp(newRoot)
+  except SandboxError as e:
+    reportSandboxError(c.progName, e[])
+    raiseProgramError(ExitCode.mountError, "stopping after encountering errors in setting up filesystem")
 
   # Switch to the new root.  It is attached over the host's root, then becomes
   # the root with pivot_root(".", "."), which stacks the old root on top of it,

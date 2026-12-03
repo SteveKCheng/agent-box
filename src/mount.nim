@@ -9,14 +9,6 @@ import ./linux
 # operations, applied in order inside the new root, like bwrap's arguments.
 
 type
-  ## Captured handle to the source of a filesystem mount, required
-  ## to access it after the original root filesystem has been pivoted away
-  ## in the sandbox.
-  BindSource = object
-    ## File descriptor opened to the source path.
-    ## This FD is a detached bind-mount (from open_tree), unless Op.children is true.
-    fd: cint = -1
-
   OpKind* = enum
     opBind, opDir, opTmpfs, opSymlink, opFile, opProc, opDevpts, opMqueue
 
@@ -36,7 +28,6 @@ type
     of opBind:
       src*: string
       readOnly*, optional*, devices*, children*, noFollowSymlink*: bool
-      bindSource: ref BindSource      ## from openBindSource
     of opDir:
       dirPerm*: UnixPerm
     of opTmpfs:
@@ -58,16 +49,6 @@ const
 func `$`*(perm: UnixPerm): string = perm.uint16.int.toOct(4)
 
 
-# Resource management for BindSource
-proc `=destroy`(self: var BindSource) =
-  if self.fd >= 0:
-    discard posix.close(self.fd)
-    self.fd = -1
-proc `=wasMoved`(self: var BindSource) =
-  self.fd = -1
-proc `=copy`(self: var BindSource, src: BindSource) {.error.}
-proc `=dup`(src: BindSource): BindSource {.error.}
-
 proc `$`*(op: Op): string =
   case op.kind
   of opBind:
@@ -83,24 +64,18 @@ proc `$`*(op: Op): string =
   of opDevpts: "devpts " & op.dest
   of opMqueue: "mqueue " & op.dest
 
-proc createBindSource(op: Op): BindSource =
-  ## Open the source of the bind-mount, while the host's filesystem is still
-  ## visible.  The file descriptor is retained for mounting into the sandbox's
-  ## filesystem view.
+proc openBindSource(op: Op): cint =
+  ## Open the source of the bind-mount, by its path on the host, as a detached
+  ## bind-mount (with open_tree), to be moved onto its destination.
   ##
-  ## Technically, the returned BindSource encapsulates the source as a detached 
-  ## bind-mount as returned by the system call open_tree.  It and its contents 
-  ## can still be accessed after umount2(…., MNT_DETACH) on the host's root.
-
-  var fd: cint
+  ## Returns the file descriptor, which the caller must close, or -1 if the
+  ## source does not exist and the operation is optional.
 
   if op.children:
-    # Children cannot follow symlinks because they get opened after the original
-    # root filesystem has been pivoted away, so they might not resolve to their
-    # correct targets.  To follow symlinks properly, we could open all of the 
-    # children before pivoting, but BindSource would need to keep a list of
-    # all the children, and if there are many files in the directory, we may
-    # run afoul of limits on the number of open file descriptors.
+    # The children are bound as they are, without following symlinks (see
+    # applyOp), as the manifest parser requires.  (Formerly, the children were
+    # opened after the host's root had been pivoted away, so that their symlinks
+    # could not be resolved correctly.  That is no longer the case.)
     #
     # Note that we must follow symlinks on the the parent path (below), since it
     # be an actual directory, for us to read the children's entries from it.
@@ -108,28 +83,14 @@ proc createBindSource(op: Op): BindSource =
     
   let flags = OPEN_TREE_CLONE or OPEN_TREE_CLOEXEC or AT_RECURSIVE or
               (if op.noFollowSymlink and not op.children: AT_SYMLINK_NOFOLLOW else: cint(0))
-  fd = cint(syscall(SYS_open_tree, AT_FDCWD, op.src.cstring, flags))
+  let fd = cint(syscall(SYS_open_tree, AT_FDCWD, op.src.cstring, flags))
   
   if fd < 0:
-    if op.optional and errno == ENOENT: return BindSource(fd: -1)
+    if op.optional and errno == ENOENT: return -1
     let operation = if op.children: "openat" else: "open_tree"
     raiseSandboxError(operation, path=op.src)
 
-  return BindSource(fd: fd)
-
-proc prepare*(op: var Op) =
-  ## Prepare to execute operations for the mount namespace, when the original root
-  ## filesystem is still available. 
-  ## 
-  ## In particular, for [OpKind.opBind], file descriptors to the source paths need
-  ## to be opened, before pivoting the root filesystem.  [applyOp], which is executed
-  ## after pivoting, requires this procedure to be called first so that it can still
-  ## access the source paths from the original root filesystem.
-
-  if op.kind == OpKind.opBind:
-    let b = createBindSource(op)
-    op.bindSource = new BindSource
-    op.bindSource[] = b
+  return fd
 
 proc fsContextMessage(fsFd: cint): string =
   ## The kernel's message, if any, explaining why an operation on the
@@ -253,9 +214,10 @@ proc bindSingleSource(srcFd: cint, srcPath: string, rootFd: cint, destPath: stri
                 MOVE_MOUNT_F_EMPTY_PATH or MOVE_MOUNT_T_EMPTY_PATH),
         "move_mount", path=destPath)
 
-proc applyOp*(op: var Op, rootFd: cint) =
+proc applyOp*(op: Op, rootFd: cint) =
   ## Apply the operation, with destination paths resolved within the directory
-  ## `rootFd`, the sandbox's new root (see fs_utils).
+  ## `rootFd`, the sandbox's new root (see fs_utils).  Sources are resolved
+  ## normally, i.e. on the host.
   if op.ignoreIfDestExists:
     # Roughly speaking, skip if the destination exists.  We use O_NOFOLLOW (like `lstat`
     # instead of `stat`) so that a broken symlink (in the final path step) counts as
@@ -272,15 +234,15 @@ proc applyOp*(op: var Op, rootFd: cint) =
 
   case op.kind
   of opBind:
-    let bindSource = move(op.bindSource)     # implicitly close after this code finishes
-    assert bindSource != nil                 # from openBindSource
-    if bindSource.fd < 0: return             # optional, and not found
+    let srcFd = openBindSource(op)
+    if srcFd < 0: return                     # optional, and not found
+    defer: discard posix.close(srcFd)
 
     # Bind-mount individual entries directly under the source directory
     if op.children:
       # Re-open the FD to the source directory, so that we can apply the flag 
       # O_DIRECTORY, and also because fdopendir below must own the FD we pass it.
-      let dirFd = check(openat(bindSource.fd, ".".cstring, O_RDONLY or O_DIRECTORY or O_CLOEXEC), 
+      let dirFd = check(openat(srcFd, ".".cstring, O_RDONLY or O_DIRECTORY or O_CLOEXEC), 
                         "openat", path=op.src)
       if dirFd < 0 and errno == ENOTDIR:
         raiseSandboxError("openat", "bind source must be a directory to mount its children", path=op.src)
@@ -325,7 +287,7 @@ proc applyOp*(op: var Op, rootFd: cint) =
 
     # Bind the source directory/file/symlink itself
     else:
-      bindSingleSource(bindSource.fd, op.src, rootFd, op.dest, op.readOnly, op.devices)
+      bindSingleSource(srcFd, op.src, rootFd, op.dest, op.readOnly, op.devices)
 
   of opDir:
     discard posix.close(openOrCreateDirAt(rootFd, op.dest, Mode(op.dirPerm.uint16)))
