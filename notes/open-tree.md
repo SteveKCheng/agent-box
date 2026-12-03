@@ -316,3 +316,17 @@ or so are noise.
   `RESOLVE_IN_ROOT` to every destination lookup, and of requiring Linux
   6.15. Switching with `OPEN_TREE_NAMESPACE` instead of `pivot_root` would
   be tidier, but needs Linux 7.0.
+
+## Nested mounts move with the new root
+
+Filesystems mounted onto the new root by dirfd (a tmpfs at `/tmp`,
+`proc`, `mqueue`, ...) behave like any other mount, at any depth: a bind
+inside a tmpfs that is itself mounted on the new root works too. A mount
+is attached to a (parent mount, dentry) pair, not to a path, so moving the
+new root, `pivot_root`, and copying it with `OPEN_TREE_NAMESPACE` all carry
+the whole subtree along. This was checked on Linux 7.3 for all three ways
+of switching: attached at `/tmp` and then `pivot_root`, staged under a
+`mkdtemp` directory and then `pivot_root`, and `OPEN_TREE_NAMESPACE`.
+
+Creating `proc` and `mqueue` still requires a PID and an IPC namespace
+owned by the sandbox's user namespace, as with `mount(2)`.
