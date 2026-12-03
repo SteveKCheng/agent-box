@@ -569,7 +569,7 @@ proc setUpSandbox(c: var Config) =
   # The new root, on a tmpfs, is built while the host's filesystem is still the
   # process's root, so that bind sources can be opened by their paths on the host.
   # It is referred to by `newRoot`, and destination paths are resolved within it
-  # (see fs_utils), so that nothing on the host can interfere with them.
+  # (see fs_utils.nim), so that nothing on the host can interfere with them.
   # (See notes/open-tree.md.)
   #
   # The new root is a detached mount (attached nowhere) while it is built.
@@ -614,9 +614,23 @@ proc setUpSandbox(c: var Config) =
       discard unlinkat(stagingParentFd, stagingName.cstring, AT_REMOVEDIR)
     raise
 
-  # Switch to the new root.  If detached, it is attached over the host's root
-  # first.  It becomes the root with pivot_root(".", "."), which stacks the old
-  # root on top of it, at "/", to be unmounted straight away.  (See pivot_root(2).)
+  # Switch to the new root.
+  #
+  # If the new root is detached (Linux 6.15+), it is attached over the host's root
+  # first.
+  #
+  # Next, note the kernel *can* distinguish between a given directory — in
+  # particular, "/" — and some attached mount over it, even though they are named
+  # with the same apparent path string.  (The kernel can be precise with various
+  # LOOKUP_* flags.)  With fchdir(newRoot), the kernel understands that a subsequent
+  # "." refers to the attached mount and not the original "/".
+  # 
+  # So then, pivot_root(".", ".") swaps the roles of the two roots, i.e. the
+  # sandbox's root becomes "/", while the host's original root becomes the attached
+  # mount which is unmounted right afterwards.
+  #
+  # This code pattern is documented in the manual page pivot_root(2); it obviates
+  # having to use another temporary directory to stage the new root.
   if stagingParentFd < 0:
     check(syscall(SYS_move_mount, newRoot, "".cstring, AT_FDCWD, "/".cstring,
                   MOVE_MOUNT_F_EMPTY_PATH), "move_mount", "attaching new root", path="/")
