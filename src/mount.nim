@@ -65,25 +65,30 @@ proc `$`*(op: Op): string =
   of opMqueue: "mqueue " & op.dest
 
 proc openBindSource(op: Op): cint =
-  ## Open the source of the bind-mount, by its path on the host, as a detached
-  ## bind-mount (with open_tree), to be moved onto its destination.
+  ## Open the source of the bind-mount, by its path on the host.
+  ##
+  ## If op.children is false, the result is a detached
+  ## bind-mount from open_tree, to be moved onto its destination.
+  ##
+  ## If op.children is true, the result is a file descriptor to the directory,
+  ## from openat, which can be read from.  It is not to be bind-mounted
+  ## but its children are.
   ##
   ## Returns the file descriptor, which the caller must close, or -1 if the
   ## source does not exist and the operation is optional.
 
+  var fd: cint
   if op.children:
-    # The children are bound as they are, without following symlinks (see
-    # applyOp), as the manifest parser requires.  (Formerly, the children were
-    # opened after the host's root had been pivoted away, so that their symlinks
-    # could not be resolved correctly.  That is no longer the case.)
-    #
-    # Note that we must follow symlinks on the the parent path (below), since it
-    # be an actual directory, for us to read the children's entries from it.
-    assert op.noFollowSymlink
-    
-  let flags = OPEN_TREE_CLONE or OPEN_TREE_CLOEXEC or AT_RECURSIVE or
-              (if op.noFollowSymlink and not op.children: AT_SYMLINK_NOFOLLOW else: cint(0))
-  let fd = cint(syscall(SYS_open_tree, AT_FDCWD, op.src.cstring, flags))
+    # Note we must necessarily follow symlinks on the source path, 
+    # since we need to read it as a directory.  The flag op.noFollowSymlink
+    # is to be interpreted for the children only.
+    fd = openat(AT_FDCWD, op.src.cstring, O_RDONLY or O_DIRECTORY or O_CLOEXEC)
+    if fd < 0 and errno == ENOTDIR:
+      raiseSandboxError("openat", "bind source must be a directory to mount its children", path=op.src)
+  else:
+    let flags = OPEN_TREE_CLONE or OPEN_TREE_CLOEXEC or AT_RECURSIVE or
+                (if op.noFollowSymlink: AT_SYMLINK_NOFOLLOW else: cint(0))
+    fd = cint(syscall(SYS_open_tree, AT_FDCWD, op.src.cstring, flags))
   
   if fd < 0:
     if op.optional and errno == ENOENT: return -1
@@ -251,21 +256,14 @@ proc applyOp*(op: Op, rootFd: cint) =
   of opBind:
     let srcFd = openBindSource(op)
     if srcFd < 0: return                     # optional, and not found
-    defer: discard posix.close(srcFd)
 
     # Bind-mount individual entries directly under the source directory
     if op.children:
-      # Re-open the FD to the source directory, so that we can apply the flag 
-      # O_DIRECTORY, and also because fdopendir below must own the FD we pass it.
-      let dirFd = check(openat(srcFd, ".".cstring, O_RDONLY or O_DIRECTORY or O_CLOEXEC), 
-                        "openat", path=op.src)
-      if dirFd < 0 and errno == ENOTDIR:
-        raiseSandboxError("openat", "bind source must be a directory to mount its children", path=op.src)
-      let dir = fdopendir(dirFd)
+      let dir = fdopendir(srcFd)
       if dir == nil:
-        defer: discard posix.close(dirFd)    # defer to ensure last error code is not polluted
+        defer: discard posix.close(srcFd)    # defer to ensure last error code is not polluted
         raiseSandboxError("fdopendir", "could not open bind source to list its children", path=op.src)
-      defer: discard posix.closedir(dir)
+      defer: discard posix.closedir(dir)     # fdopendir takes ownership of srcFd on success
 
       # The destination directory, in which the children are mounted
       discard posix.close(openOrCreateDirAt(rootFd, op.dest))
@@ -290,9 +288,9 @@ proc applyOp*(op: Op, rootFd: cint) =
         #   inherited from the host are locked, and the Linux kernel rejects a 
         #   non-recursive clone of a mount with locked children.  We would rather 
         #   that setting up the sandbox not fail in such cases.
-        let fileFd = cint(syscall(SYS_open_tree, dirFd, fileName, 
-                                  OPEN_TREE_CLONE or OPEN_TREE_CLOEXEC or 
-                                  AT_RECURSIVE or AT_SYMLINK_NOFOLLOW))
+        let fileFd = cint(syscall(SYS_open_tree, srcFd, fileName,
+                                  OPEN_TREE_CLONE or OPEN_TREE_CLOEXEC or AT_RECURSIVE or
+                                  (if op.noFollowSymlink: AT_SYMLINK_NOFOLLOW else: cint(0))))
         if fileFd < 0: 
           raiseSandboxError("open_tree", "opening a child entry as the bind source", path=srcPath)
         defer: discard posix.close(fileFd)
@@ -302,6 +300,7 @@ proc applyOp*(op: Op, rootFd: cint) =
 
     # Bind the source directory/file/symlink itself
     else:
+      defer: discard posix.close(srcFd)
       bindSingleSource(srcFd, op.src, rootFd, op.dest, op.readOnly, op.devices)
 
   of opDir:
