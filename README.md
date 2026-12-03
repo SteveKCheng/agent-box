@@ -51,7 +51,7 @@ written in Nim was born.
     the sandboxed program from an interactive shell or inside a shell script
     like any other non-sandboxed program.
     - [`bwrap` issue #369](https://github.com/containers/bubblewrap/issues/369)
-  - The sandboxed program is guaranteed to terminate when the monitor/init process does
+  - The sandboxed program is guaranteed to terminate when the monitor/init process does.
     - [`bwrap` issue #633](https://github.com/containers/bubblewrap/issues/633)
     - [`bwrap` issue #700](https://github.com/containers/bubblewrap/issues/700)
   - `agent-box` blocks input injection when running in a terminal, so you do not need
@@ -59,4 +59,9 @@ written in Nim was born.
     `--new-session` option), which breaks interactive job control.
   - An isolated (unshared) network namespace is properly brought up instead of being
     left in an unworking state.
+  - `agent-box` supports a large number of bindings (~10000)
+    - [`bwrap` issue #703](https://github.com/containers/bubblewrap/issues/703)
+  - `agent-box` uses file-descriptor-based system calls (not path-based ones)
+    as much as possible for better robustness and avoidance of races
+    - [`bwrap` issue #755](https://github.com/containers/bubblewrap/issues/755)
 
