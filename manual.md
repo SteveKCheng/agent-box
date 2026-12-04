@@ -33,6 +33,27 @@ inside it.
 
   * `-m`, `--manifest` PATH:
     Specify a file listing paths to mount or create inside the sandbox.
+    The format of this file is described under [MANIFESTS].
+
+The following options specify filesystem / mount operations on the command line.  They behave
+equivalently to the keyword of the same name in a manifest.  The sub-argument OPTS may 
+include any extra clauses that would go in the first field (along with the main operation keyword)
+in a manifest file.
+
+  * `--ro`, `--ro-bind` SRC[`:`DEST[`:`OPTS]]:
+    Bind-mount a host path into the sandbox as read-only.
+  * `--rw`, `--rw-bind` SRC[`:`DEST[`:`OPTS]]:
+    Bind-mount a host path into the sandbox as read-write.
+  * `--dev`, `--dev-bind` SRC[`:`DEST[`:`OPTS]]:
+    Bind-mount a host path into the sandbox as a device node.
+  * `--tmpfs` DEST[`:`OPTS]:
+    Create a tmpfs mount in the sandbox.
+  * `--dir` DEST[`:`OPTS]:
+    Create a directory in the sandbox.
+  * `--symlink` TARGET`:`DEST:
+    Create a symbolic link in the sandbox.
+
+See [MANIFESTS] below for details on each operation available.
 
 ### Setting up the network namespace
 
@@ -53,7 +74,7 @@ inside it.
   * `--no-init`:
     The target program is run as PID 1.
 
-## MANIFEST
+## MANIFESTS
 
 A manifest, as specified by the `--manifest` option, is a text file that lists the paths
 to mount from the host, or to create, inside the sandbox's mount namespace.
