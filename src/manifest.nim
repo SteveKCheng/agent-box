@@ -70,14 +70,10 @@ proc splitManifestFields(line: string, subst: ParamSubst): seq[string] =
             of 'r': '\r'
             of 'n': '\n'
             of 't': '\t'
-            of '\\': '\\'
-            of '\'': '\''
-            of '"': '"'
+            of '\\', '\'', '"', '$', '`': d
             else: '\0'
-          if e != '\0': 
-            currentString.add(e)
-          else:
-            reportError("invalid character escape")
+          if e != '\0': currentString.add(e)
+          else: reportError("invalid character escape")
         of '%':
           currentString.add(subst.expand(d))
           inc i
