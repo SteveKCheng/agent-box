@@ -95,8 +95,8 @@ specify arguments for that operation, typically file/directory paths.
 ### Specifying the operation
 
 The first field consists of one or more clauses, separated by a comma.  A clause
-is either a lone keyword, or of the form keyword=value.  The following keywords are
-available as operations, listed with their arguments:
+is either a lone keyword, or of the form keyword=value.  The following keywords name
+an operation, listed with what arguments they take in the other fields:
 
   * `ro` SRC [DEST]:
     Bind-mount a file/directory from the host as read-only
@@ -111,7 +111,7 @@ available as operations, listed with their arguments:
   * `symlink` TARGET DEST:
     Create a symbolic link
 
-Other keywords specify details about the operation:
+Other keywords specify additional options on the operation:
 
   * `try`:
     If the SRC path from the host does not exist, skip the operation and do not report an error.
@@ -129,7 +129,7 @@ Other keywords specify details about the operation:
     For example, if the host has `/bin` as a symbolic link pointing to `/usr/bin`, then
     `ro,symlink /bin` has the same effect as `symlink /usr/bin /bin`, re-creating the
     symbolic link inside the sandbox.  On the other hand, `ro /bin` would bind-mount
-    `/usr/bin` on the host as `/bin` in the sandbox.
+    `/usr/bin` from the host, as `/bin` in the sandbox.
 
   * `children`:
     Only applicable to `ro`, `rw`, and `dev`.  When `children` is specified, SRC must refer
@@ -138,8 +138,8 @@ Other keywords specify details about the operation:
 
     This flag allows a directory like `/etc` to be populated with files/subdirectories from a
     template without bind-mounting the entire parent directory.  If the parent directory
-    were bind-mounted, then you would not be able to add dynamically-generated files to it
-    like `/etc/machine-id` that are not part of the (static) template.
+    were bind-mounted, then other files could not be added to it inside the sandbox without
+    modifying that same directory on the host.
 
     For example, if you have a directory `my-etc/` containing files such as `host.conf`, 
     `bashrc`, you can stage them in the sandbox's `/etc` directory as follows: 
