@@ -1,49 +1,63 @@
 # `agent-box`
 
-A small program that creates sandboxes for AI agents using Linux namespaces, 
-e.g. for them to write code and run build/debug tools.
+Agent-box is a small utility that creates sandboxes using Linux namespaces.
 
-Its goal is to allow agents to access the command line, while not allowing them:
+The author uses it to confine AI agents that write code and run build/debug tools, hence the name. But nothing
+restricts its usage to AI agents.
 
-  - to modify any host system-installed binaries
-  - to read or modify the host system configuration (so secrets are not leaked)
-  - to read or modify any of the user's files except white-listed ones
-  - (optionally) to access the network, with (app-specific) firewalling
+Agent-box can configure the sandbox so that the target program/agent is not allowed to:
+
+  - modify any host system-installed binaries
+  - read or modify the host system configuration (so secrets are not leaked)
+  - read or modify any of the user's files except white-listed ones
+  - (optionally) access the network, with app-specific firewalling
 
 No root privileges are needed.  
 
 Agent-box is written in [Nim](https://nim-lang.org/).  Nim compiles agent-box into a small self-contained executable, 
 with no dependencies other than on `libc` and `libm`, that can be dropped anywhere.
 
-Your home directory's files, after filtering, are mounted inside the sandbox at the same paths as in the host system, 
-so any absolute paths (e.g. `/home/user/subpath`) embedded inside your files and application data continue to work.
-Anything that the AI agents builds inside the sandbox should be accessible and buildable outside the sandbox, without 
-needing to synchronize files manually.
+Typically, you mount your home directory's files, after filtering, with the same paths inside the sandbox.  So 
+any absolute paths (e.g. `/home/user/subpath`) embedded inside your files and application data continue to work.
+Anything that AI agents build inside the sandbox will be accessible and buildable outside, without you having
+to manually synchronize files.
 
-With this tool, you can easily switch "workspaces" for AI agents, giving each workspace its own sandboxing profile.
+With this tool, you can easily switch "workspaces", giving each workspace its own sandboxing profile.
+
+# How to use
+
+Simple example:
+
+```
+$ agent-box -m base.paths
+```
+
+brings up a shell inside the sandbox, with the files/directories available specified by the file `base.paths`.
+
+For details, see [agent-box's manual page](manual.md).
 
 # How is `agent-box` different from `bwrap`
 
-Originally, the author had in fact used [Bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) 
-for sandboxing earlier.  On the other hand, `bwrap`'s manual page wryly states:
+Originally, earlier, the author had in fact used [Bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) 
+for sandboxing.  On the other hand, `bwrap`'s manual page wryly states:
 
 > `bwrap` is an unprivileged low-level sandboxing tool. You are unlikely to use it directly from the command line, 
 > although that is possible.
 
 `agent-box` is no different from `bwrap` in that you must explicitly list out all the paths to 
-mount or create in the sandbox, but its syntax is much nicer, in the author's opinion.  You can see an 
+mount or create in the sandbox, but its syntax is nicer, in the author's opinion.  You can see an 
 example in [tests/base.paths](tests/base.paths).
 
-The author had a complicated GNU Bash shell script, wrapping `bwrap`, to make it easier to use.
-But working around `bwrap`'s deficiencies in a shell script eventually became too difficult.  At 
-times, the author had to resort to running `unshare` and `mount` directly --- which then led 
+The author had wrapped `bwrap` in a GNU Bash shell script to make it easier to use.  But
+working around `bwrap`'s deficiencies in a shell script eventually became too difficult.  At 
+times, the author had resorted to running `unshare` and `mount` directly --- which then led 
 to the following realization.
 
 Most of the work is parsing the textual syntax for the plan to create the sandbox.
 Executing the plan is a straightforward sequence of Linux system calls.  So what `bwrap` does
 can be replicated in-process, in any programming language, whether it be compiled one or 
 a ‘scripting language’, as it can easily make the necessary system calls.  And thus `agent-box`
-written in Nim was born.
+was born.
 
 `agent-box` also addresses some bugs and oversights in `bwrap`:
 
