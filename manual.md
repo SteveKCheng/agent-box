@@ -53,9 +53,130 @@ inside it.
   * `--no-init`:
     The target program is run as PID 1.
 
+## MANIFEST
+
+A manifest, as specified by the `--manifest` option, is a text file that lists the paths
+to mount from the host, or to create, inside the sandbox's mount namespace.
+
+### Overall format
+
+Each line in a manifest may be:
+
+  * blank, after collapsing whitespace
+  * a comment, consisting of any amount of whitespace followed by the `#` character, then any amount of text to the end of the line
+  * an entry consisting of one or more *fields*.
+
+Whitespace means spaces or horizontal tabs (in ASCII).
+
+Fields are separated by whitespace.  The first field specifies the operation; subsequent fields
+specify arguments for that operation, typically file/directory paths.
+
+### Specifying the operation
+
+The first field consists of one or more clauses, separated by a comma.  A clause
+is either a lone keyword, or of the form keyword=value.  The following keywords are
+available as operations, listed with their arguments:
+
+  * `ro` SRC [DEST]:
+    Bind-mount a file/directory from the host as read-only
+  * `rw` SRC [DEST]:
+    Bind-mount a file/directory from the host as read-write
+  * `dev` SRC [DEST]:
+    Bound-mount a file/directory from the host, allow device nodes
+  * `tmpfs` DEST:
+    Create a mount with the tmpfs filesystem
+  * `dir` DEST:
+    Create a directory
+  * `symlink` TARGET DEST:
+    Create a symbolic link
+
+Other keywords specify details about the operation:
+
+  * `try`:
+    If the SRC path from the host does not exist, skip the operation and do not report an error.
+
+  * `symlink`:
+    If specified together with `ro`, `rw`, or `dev`, if the SRC path refers to a symbolic link, 
+    then the symbolic link itself is copied into (created in) the sandbox at DEST, pointing to
+    the same target.
+
+    If this flag is not specified, and the last component of the SRC path is a symbolic link,
+    the symbolic link will be followed, in the host filesystem, *before* the result is 
+    bind-mounted.  Note that symbolic links in intermediate components of SRC necessarily
+    have to be followed regardless of this flag.
+
+    For example, if the host has `/bin` as a symbolic link pointing to `/usr/bin`, then
+    `ro,symlink /bin` has the same effect as `symlink /usr/bin /bin`, re-creating the
+    symbolic link inside the sandbox.  On the other hand, `ro /bin` would bind-mount
+    `/usr/bin` on the host as `/bin` in the sandbox.
+
+  * `children`:
+    Only applicable to `ro`, `rw`, and `dev`.  When `children` is specified, SRC must refer
+    to a directory on the host, and then the bind-mounts are executed against each of
+    the immediate children (files/directories) under SRC. 
+
+    This flag allows a directory like `/etc` to be populated with files/subdirectories from a
+    template without bind-mounting the entire parent directory.  If the parent directory
+    were bind-mounted, then you would not be able to add dynamically-generated files to it
+    like `/etc/machine-id` that are not part of the (static) template.
+
+    For example, if you have a directory `my-etc/` containing files such as `host.conf`, 
+    `bashrc`, you can stage them in the sandbox's `/etc` directory as follows: 
+    `ro,children,symlink my-etc /etc`.
+
+  * `size=`SIZE:
+    Only applies to the `tmpfs` operation.  Specifies the size of the tmpfs filesystem.
+
+    SIZE may be specified as a positive number of bytes, in decimal.  The suffixes
+    `K`, `M`, `G`, `T` meaning ‘kilobytes’, ‘megabytes’, ‘gigabytes’, ‘terabytes’
+    are accepted.  These suffixes are interpreted in the base-2 convention, but the 
+    suffixes `Ki`, `Mi`, `Gi`, `Ti` are accepted with the same meanings.  The suffixes
+    may optionally be spelled with a trailing `B` (meaning ‘bytes’).
+
+  * `perm=`PERM:
+    Specifies the Unix permissions for the created file or directory, in octal notation.
+    For instance, `perm=644` means readable and writable by the sandbox user, and
+    readable only for others.  
+
+    Since an unprivileged sandbox has only one user, permissions for the group and others 
+    are not all that meaningful, but sandboxed applications might rely on Unix permissions 
+    being set in the traditional way.
+
+### Quoting of fields
+
+Fields may be enclosed in double-quotes (`"`).  Inside double-quotes, whitespace can
+be included as part of a field.  Inside double-quotes, the following character escapes
+are accepted:
+
+  * `\r`, `\n`: stands for the ASCII carriage-return, ASCII newline respectively
+  * '\"`, `\'`, `\\`, `\$`, '\`': the character after the '\\` character is included literally
+
+Also, a double-quote character that is doubled (`""`) inside a quoted string is treated 
+as one literal double-quote character (`"`).
+
+### Parameter expansion
+
+A small selection of parameters can be expanded in fields, whether the
+field is quoted or not.  Parameter expansion follows the syntax of systemd.unit(5),
+specified by a prefix of `%`.
+
+The following parameters are available:
+
+  * `%h`:
+    the HOME directory in the sandbox
+  * `%T`:
+    the TMPDIR directory in the sandbox, or `/tmp` is `TMPDIR` is unset
+  * `%U`:
+    the target Unix user ID (UID) in the sandbox
+  * `%u`:
+    the name of the target Unix user in the sandbox
+  * `%%`:
+    includes a literal `%` character
+
 ## ENVIRONMENT
 
-Agent-box does not pass environment variables to the sandbox unless explicitly requested.
+Agent-box does not pass environment variables to the sandbox unless explicitly requested,
+with the exception of `TERM`.
 
 The following environment variables, if set or passed through, have special meanings:
 
@@ -63,13 +184,17 @@ The following environment variables, if set or passed through, have special mean
     Sets the home directory of the sandbox user.  This directory will appear in the
     automatically-generated user database, `/etc/passwd`.
 
-  * `TMPDIR`:
-    Sets the global temporary directory.  Agent-box creates a temporary directory at
-    this location, or `/tmp` if unspecified, as a `tmpfs` mount.
-
   * `LOGNAME`:
     The Unix name of the sandbox user.  This name will appear in the automatically-generated
     user database, `/etc/passwd`.
+
+  * `SHELL`:
+    Sets the path to the preferred shell of the sandbox user. This setting will be 
+    reflected in the automatically-generated user database, `/etc/passwd`.
+
+  * `TMPDIR`:
+    Sets the global temporary directory.  Agent-box creates a temporary directory at
+    this location, or `/tmp` if unspecified, as a `tmpfs` mount.
 
 ## AUTHOR
 
