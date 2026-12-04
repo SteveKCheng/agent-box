@@ -328,9 +328,9 @@ proc tryParseCommandLineMountOp*(cmd: string,
   # in order to move the flags/settings into the first field
   # (to pass to parseManifestEntry).
   case cmd:
-  of "--ro-bind": opField = $FlagName.ro; maxArity = 2
-  of "--rw-bind": opField = $FlagName.rw; maxArity = 2
-  of "--dev-bind": opField = $FlagName.dev; maxArity = 2
+  of "--ro", "--ro-bind": opField = $FlagName.ro; maxArity = 2
+  of "--rw", "--rw-bind": opField = $FlagName.rw; maxArity = 2
+  of "--dev", "--dev-bind": opField = $FlagName.dev; maxArity = 2
   of "--tmpfs": opField = $FlagName.tmpfs; maxArity = 1
   of "--dir": opField = $FlagName.dir; maxArity = 1
   of "--symlink": opField = $FlagName.symlink; maxArity = 2

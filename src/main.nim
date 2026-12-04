@@ -226,9 +226,9 @@ Usage: agent-box [OPTIONS] [--] [program args...]
                              seen in the sandbox, e.g. LISTEN_PID or
                              SYSTEMD_EXEC_PID for systemd's socket activation
   -m, --manifest PATH        File listing paths to mount
-      --ro-bind SRC[:DEST[:OPT]] Bind-mount a path read-only
-      --rw-bind SRC[:DEST[:OPT]] Bind-mount a path read/write
-      --dev-bind SRC[:DEST[:OPT]] Bind-mount a path for a device node
+      --ro SRC[:DEST[:OPT]]  Bind-mount a path read-only
+      --rw SRC[:DEST[:OPT]]  Bind-mount a path read/write
+      --dev SRC[:DEST[:OPT]] Bind-mount a path for a device node
       --tmpfs DEST[:OPT]     Mount a new tmpfs
       --dir DEST[:OPT]       Create a directory
       --symlink TARGET:DEST[:OPT] Create a symbolic link
@@ -344,7 +344,7 @@ proc parseCommandLine(progName: string, args: seq[string]): Options =
       else: reportError("invalid environment variable name", v)
     of "-m", "--manifest": result.manifests.add value()
 
-    of "--ro-bind", "--rw-bind", "--dev-bind", "--tmpfs", "--dir", "--symlink":
+    of "--ro", "--rw", "--dev", "--ro-bind", "--rw-bind", "--dev-bind", "--tmpfs", "--dir", "--symlink":
       let v = value()
       if not hasConsumedValue: break
       var op: Op
