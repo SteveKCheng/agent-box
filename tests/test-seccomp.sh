@@ -27,9 +27,18 @@ check_match "TIOCLINUX with high bits set: refused" \
 check_match "other ioctls on the terminal: allowed" '^0x5413: ok$' "$out"
 
 # Control: outside the sandbox, the kernel refuses TIOCLINUX on a
-# pseudo-terminal with another error, so the one above is the filter's.
+# pseudo-terminal with another error, ENOTTY, so the one above is the
+# filter's. But when the tests themselves run in an agent-box sandbox,
+# its filter refuses the call first with the same EPERM, so either error
+# is accepted here; the ioctl must not work, in any case.
+#
+# The cost: run in a sandbox, this control no longer shows that the EPERM
+# in the checks above comes from the inner sandbox's filter, as the outer
+# one would give the same error. To verify that, run the tests outside
+# any sandbox, where this check should get ENOTTY.
+#
 # (Not TIOCSTI: outside, it may well work, and type into this terminal.)
 out=$(on_tty "$check_prog 0x541c")
-check_match "TIOCLINUX outside the sandbox: not the filter's error" \
-            '^0x541c: Inappropriate ioctl for device$' "$out"
+check_match "TIOCLINUX outside the sandbox: refused" \
+            '^0x541c: (Inappropriate ioctl for device|Operation not permitted)$' "$out"
 finish
