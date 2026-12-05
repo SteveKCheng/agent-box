@@ -170,7 +170,8 @@ proc fsContextMessage(fsFd: cint): string =
   # Each message is prefixed by its kind ("e ", "w ", "i ") and a space
   if n > 2: result = newString(n - 2); copyMem(addr result[0], addr buf[2], n - 2)
 
-proc createFs*(fstype: string, attrs: uint64, options: string, dest: string): cint =
+proc createFs*(fstype: string, attrs: uint64, options: string, dest: string,
+               optional = false): cint =
   ## Create a new instance of the filesystem `fstype`, as a detached mount
   ## (attached nowhere).  `attrs` are MOUNT_ATTR_* flags; `options` is a
   ## comma-separated list of options (each "key=value", or "key" for a flag).
@@ -178,8 +179,13 @@ proc createFs*(fstype: string, attrs: uint64, options: string, dest: string): ci
   ##
   ## Returns the file descriptor for the mount (O_CLOEXEC), which the caller
   ## must close.  Closing it while the mount is still detached unmounts it.
-  let fsFd = check(cint(syscall(SYS_fsopen, fstype.cstring, FSOPEN_CLOEXEC)),
-                   "fsopen", fstype, path=dest)
+  ##
+  ## If `optional`, and the kernel does not support `fstype` at all (ENODEV,
+  ## e.g. compiled out), returns -1 instead of raising an error.
+  let fsFd = cint(syscall(SYS_fsopen, fstype.cstring, FSOPEN_CLOEXEC))
+  if fsFd < 0:
+    if optional and errno == ENODEV: return -1
+    raiseSandboxError("fsopen", fstype, path=dest)
   defer: discard posix.close(fsFd)
 
   proc fail(operation, what: string) {.noreturn.} =
@@ -226,15 +232,18 @@ proc canMountOnDetached*(): bool =
   raiseSandboxError("move_mount", "checking if mounting onto a detached mount is supported")
 
 proc mountFs(op: Op, rootFd: cint, ownMounts: var HashSet[MountId],
-             fstype: string, attrs: uint64, options = "") =
+             fstype: string, attrs: uint64, options = "", optional = false) =
   ## Mount a new instance of the filesystem `fstype` on `op.dest`, creating it
-  ## as a directory if necessary.  `attrs` and `options` are as for `createFs`.
+  ## as a directory if necessary.  `attrs`, `options` and `optional` are as for
+  ## `createFs`; if `optional` and the kernel lacks `fstype`, nothing is done
+  ## (not even creating the directory).
   ## `op.dest` is resolved within the directory `rootFd` (see fs_utils).
+  let mntFd = createFs(fstype, attrs, options, op.dest, optional)
+  if mntFd < 0: return
+  defer: discard posix.close(mntFd)
   let targetFd = openOrCreateDirAt(rootFd, op.dest)
   defer: discard posix.close(targetFd)
   checkMountTarget(targetFd, ownMounts, op.override, op.dest)
-  let mntFd = createFs(fstype, attrs, options, op.dest)
-  defer: discard posix.close(mntFd)
   attachMount(mntFd, targetFd, ownMounts, op.implicit, op.dest, note=fstype)
 
 proc writeAll(fd: cint, data: string, pathForErrors: string) =
@@ -399,4 +408,6 @@ proc applyOp*(op: Op, rootFd: cint, ownMounts: var HashSet[MountId]) =
     op.mountFs(rootFd, ownMounts, "devpts", MOUNT_ATTR_NOSUID or MOUNT_ATTR_NOEXEC, "newinstance,ptmxmode=0666,mode=620")
 
   of opMqueue:
-    op.mountFs(rootFd, ownMounts, "mqueue", MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV or MOUNT_ATTR_NOEXEC)
+    # Skipped if the kernel is built without POSIX message queues
+    op.mountFs(rootFd, ownMounts, "mqueue", MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV or MOUNT_ATTR_NOEXEC,
+               optional=true)

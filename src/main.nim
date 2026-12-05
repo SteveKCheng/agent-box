@@ -112,6 +112,8 @@ proc addBasicDev(self: var seq[Op]) =
   ##     to disable them, as long as the sandbox gets its own IPC namespace.
   ##     Unconditionally mounting (and creating the IPC namespace) avoids adding
   ##     extra command-line parameters to agent-box.
+  ##     It is silently skipped if the kernel lacks POSIX message queues
+  ##     (CONFIG_POSIX_MQUEUE=n).
   ##   - /dev/ttyN (for N=0,2) may be present if stdin/stderr are TTY
   ##     devices (from the host) different from stdout.
   ## 
