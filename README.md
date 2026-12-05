@@ -41,6 +41,7 @@ For details, see [agent-box's manual page](manual.md).
 To run:
 
   - Linux kernel 6.12 or later
+    - The feature of unprivileged namespaces must be allowed
 
 To build:
 
