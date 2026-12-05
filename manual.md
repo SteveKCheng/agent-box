@@ -110,6 +110,16 @@ filesystem/mount operations from the command-line, agent-box will not overwrite 
   * `--no-init`:
     The target program is run as PID 1.
 
+  * `--stop-timeout` SECONDS:
+    Specifies the grace period for processes supervised by agent-box to
+    exit, once agent-box is told to exit, e.g. from being sent the signal 
+    `SIGTERM`.
+
+    When this timeout is exceeded, the supervised processes get killed via 
+    `SIGKILL`.
+
+    The default value is 5 (seconds).
+
 ## MANIFESTS
 
 A manifest, as specified by the `--manifest` option, is a text file that lists the paths
