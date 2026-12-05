@@ -145,6 +145,25 @@ Other keywords specify additional options on the operation:
     `bashrc`, you can stage them in the sandbox's `/etc` directory as follows: 
     `ro,children,symlink my-etc /etc`.
 
+  * `override`:
+    Only applicable to `ro`, `rw`, `dev`, and `tmpfs`.  Allows mounting at DEST when an
+    earlier operation, in any manifest or on the command line, has already mounted
+    something there.  Without this flag, that is reported as an error, since it is
+    usually a mistake in writing the manifests.
+
+    The new mount is put over the earlier one, which remains hidden beneath it.  Anything
+    mounted inside DEST in the meantime is hidden too.  The check identifies the mount at
+    DEST, rather than comparing paths, so it applies however DEST is written, e.g. through
+    a symbolic link.
+
+    Only mounts made by operations count.  Mounts that agent-box makes by itself, such as
+    the tmpfs for `TMPDIR`, and mounts brought along from the host inside a bind-mounted
+    directory, may be mounted over without this flag.  It is also accepted when nothing
+    is mounted at DEST.
+
+    For example, a base manifest might have `ro %h/project`, and a manifest for a
+    role that edits the project, given after it, `rw,override %h/project`.
+
   * `size=`SIZE:
     Only applies to the `tmpfs` operation.  Specifies the size of the tmpfs filesystem.
 

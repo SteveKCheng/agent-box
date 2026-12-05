@@ -1,0 +1,5 @@
+# Mounting over an earlier mount, without override, by way of a symlink
+# to its destination
+ro ../scratch/tree /t/a
+symlink /t/a /t/link
+rw ../scratch/tree /t/link

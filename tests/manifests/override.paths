@@ -1,0 +1,11 @@
+# A later manifest (e.g. for a role) may upgrade an earlier read-only bind
+ro ../scratch/ovr /t/up
+rw,override ../scratch/ovr /t/up
+# The same for a tmpfs: the earlier one stays, hidden beneath
+tmpfs /t/tmp
+tmpfs,override /t/tmp
+# override where nothing is mounted yet is accepted
+ro,override ../scratch/tree /t/fresh
+# The tmpfs for TMPDIR is agent-box's own, not from a manifest: mounting
+# over it needs no override
+tmpfs %T

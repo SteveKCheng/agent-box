@@ -8,7 +8,7 @@ rm -rf scratch
 . ./lib.sh
 
 # Fixtures, which the manifests in manifests/ refer to by relative paths
-mkdir -p scratch/tree/sub scratch/rw scratch/rwc scratch/subm/m
+mkdir -p scratch/tree/sub scratch/rw scratch/rwc scratch/subm/m scratch/ovr
 echo alpha > scratch/tree/a.txt
 echo beta > scratch/tree/sub/b.txt
 echo gamma > "scratch/tree/with space.txt"
@@ -82,6 +82,12 @@ sub_out=$(unshare -Urm /bin/sh -c '
     touch /t/c/m/new 2>/dev/null && echo written || echo denied
   " 2>&1' 2>&1)
 check "submounts included, recursively read-only" $'inner inner outer\ndenied' "$sub_out"
+sub_out=$(unshare -Urm /bin/sh -c '
+  mount -t tmpfs none scratch/subm/m &&
+  ../agent-box -m base.paths -m manifests/submounts.paths --tmpfs /t/whole/m -- /bin/sh -c "
+    ls -A /t/whole/m; echo x > /t/whole/m/f && cat /t/whole/m/f
+  " 2>&1' 2>&1)
+check "mounting over a submount from the host needs no override" "x" "$sub_out"
 
 echo "=== tmpfs-dir.paths"
 m=tmpfs-dir.paths
@@ -90,6 +96,34 @@ check "tmpfs: writable" "x" "$(run $m 'echo x > /t/tmp/f && cat /t/tmp/f')"
 check "dir: created" "yes" "$(run $m '[ -d /t/dir ] && echo yes')"
 check "dir: perm applied, and 755 for parents" "755 750" "$(run $m 'stat -c %a /t/dir-perm /t/dir-perm/sub' | paste -sd' ')"
 check "bind inside an earlier tmpfs" "$tree_ls" "$(run $m '/bin/ls /t/tmp/inner')"
+
+echo "=== override.paths"
+m=override.paths
+run $m 'echo written > /t/up/out' >/dev/null
+check "rw,override over ro: written file seen on the host" "written" "$(cat scratch/ovr/out 2>&1)"
+check "tmpfs,override over tmpfs: one mount over the other" "2" \
+      "$(run $m 'awk "\$5 == \"/t/tmp\"" /proc/self/mountinfo | wc -l')"
+check "override with nothing beneath" "$tree_ls" "$(run $m '/bin/ls /t/fresh')"
+check "over TMPDIR's tmpfs without override" "2" \
+      "$(run $m 'awk -v d="${TMPDIR:-/tmp}" "\$5 == d" /proc/self/mountinfo | wc -l')"
+check "dry run shows override" "ro-bind $PWD/manifests/../scratch/tree /t/fresh override" \
+      "$(box -m manifests/$m -d -- true | grep /t/fresh)"
+check "command line: --rw SRC:DEST:override" "ok" \
+      "$(box --ro scratch/ovr:/t/up --rw scratch/ovr:/t/up:override -- /bin/sh -c 'touch /t/up/f && echo ok' 2>&1)"
+
+echo "=== override-errors.paths, and the same on the command line"
+m=override-errors.paths
+err_out=$(run $m 'echo ran') && rc=0 || rc=$?
+check "mounting over an earlier mount (through a symlink): reported" \
+"../agent-box: -: error: Device or resource busy: an earlier operation already mounted here (specify 'override' to mount over it): /t/link
+../agent-box: stopping after encountering errors in setting up filesystem" "$err_out"
+check "mounting over an earlier mount: exit status" 3 "$rc"
+check_match "command line: bind over a bind" "already mounted here.*: /t/a\$" \
+      "$(box --ro scratch/tree:/t/a --rw scratch/tree:/t/a -- true 2>&1)"
+check_match "command line: tmpfs over a tmpfs" "already mounted here.*: /t/x\$" \
+      "$(box --tmpfs /t/x --tmpfs /t/x -- true 2>&1)"
+check_match "command line: bind over a children entry" "already mounted here.*: /t/c/a.txt\$" \
+      "$(box --ro scratch/tree:/t/c:children --ro scratch/tree/a.txt:/t/c/a.txt -- true 2>&1)"
 
 echo "=== dest-paths.paths"
 m=dest-paths.paths
@@ -135,6 +169,7 @@ check "faulty entries reported, and the sandbox not started" \
 ../agent-box: $m(7,27): malformed input: end of line encountered in the middle of a quoted string
 ../agent-box: $m(8): malformed input: try conflicts with other flags
 ../agent-box: $m(9): malformed input: unrecognized flag or operation 'chidren'
+../agent-box: $m(10): malformed input: override conflicts with other flags
 ../agent-box: stopping after above errors in inputs" \
       "$err_out"
 check "exit status" 2 "$rc"

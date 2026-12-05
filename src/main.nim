@@ -62,7 +62,7 @@
 ## agent-box needs because `bwrap` can't configure the network namespace
 ## for a non-root sandbox user.
 
-import std/[cmdline, os, posix, sequtils, strutils, sugar]
+import std/[cmdline, os, posix, sequtils, sets, strutils, sugar]
 import ./linux
 import ./process
 import ./environment
@@ -491,6 +491,9 @@ proc buildConfig(progName: string, o: Options): Config =
   # Implicitly add TMPDIR if user did not specify one
   c.ops.add Op(kind: opTmpfs, dest: userInfo.tmpDir, tmpFsPerm: UnixPermTempDir, size: -1)
 
+  # The user may mount over what agent-box has mounted so far, without `override`
+  for op in c.ops.mitems: op.implicit = true
+
   # Populate parameters for systemd-style parameter expansion when parsing manifests
   let paramSubst = ParamSubst(home: "/" & userInfo.home.strip(chars={'/'}), 
                               userName: userInfo.userName,
@@ -600,7 +603,8 @@ proc setUpSandbox(c: var Config) =
   # Apply the mount/filesystem operations in the new root.
   try:
     try:
-      for op in c.ops: op.applyOp(newRoot)
+      var ownMounts: HashSet[MountId]
+      for op in c.ops: op.applyOp(newRoot, ownMounts)
     except SandboxError as e:
       reportSandboxError(c.progName, e[])
       raiseProgramError(ExitCode.mountError, "stopping after encountering errors in setting up filesystem")

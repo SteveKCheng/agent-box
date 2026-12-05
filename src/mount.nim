@@ -1,4 +1,4 @@
-import std/[os, posix, strformat, strutils]
+import std/[hashes, os, posix, sets, strformat, strutils]
 import ./failure
 import ./fs_utils
 import ./linux
@@ -23,6 +23,19 @@ type
     ## automatically suppressed when the user specifies something else
     ## to do with the destination.
     ignoreIfDestExists*: bool
+
+    ## Allow mounting over a mount that an earlier operation put at dest.
+    ##
+    ## Without this flag, that is an error, as it is probably a mistake in
+    ## a manifest.  With it, the earlier mount remains, hidden beneath.
+    ## Only meaningful for the operations that mount something.
+    override*: bool
+
+    ## The operation was added by agent-box itself, not by the user.
+    ##
+    ## A mount made by such an operation, e.g. the tmpfs for TMPDIR,
+    ## can be mounted over without `override`.
+    implicit*: bool
 
     case kind*: OpKind
     of opBind:
@@ -50,11 +63,11 @@ func `$`*(perm: UnixPerm): string = perm.uint16.int.toOct(4)
 
 
 proc `$`*(op: Op): string =
-  case op.kind
+  result = case op.kind
   of opBind:
     (if op.devices: "dev-bind" elif op.readOnly: "ro-bind" else: "bind") &
       (if op.optional: "-try " else: " ") & op.src & " " & op.dest &
-      (if op.children: " children" else: "") & 
+      (if op.children: " children" else: "") &
       (if op.noFollowSymlink: " symlink" else: "")
   of opDir: "dir " & op.dest
   of opTmpfs: "tmpfs (mode " & $op.tmpfsPerm & ") " & op.dest
@@ -63,6 +76,56 @@ proc `$`*(op: Op): string =
   of opProc: "proc " & op.dest
   of opDevpts: "devpts " & op.dest
   of opMqueue: "mqueue " & op.dest
+  if op.override: result.add(" override")
+
+# ------------------------------------------------------------- Own mounts
+#
+# The mounts that operations have put at their destinations are remembered
+# by their IDs, so that mounting over one of them, which is probably a mistake
+# in a manifest, can be reported unless the operation has `override`.
+# Identifying mounts, rather than comparing destination paths, catches any
+# path that leads to the same place, e.g. through a symlink.  Mounts that come
+# along with a recursive bind (e.g. the host's submounts) are not remembered,
+# so they can be mounted over freely.
+
+type
+  MountId* = distinct uint64   ## Kernel's ID for a mount, from statx
+
+proc `==`*(a, b: MountId): bool {.borrow.}
+proc hash*(id: MountId): Hash {.borrow.}
+
+proc statMount(fd: cint, pathForErrors: string): tuple[id: MountId, isMountRoot: bool] =
+  ## The ID of the mount that the file descriptor `fd` is on, and whether
+  ## `fd` refers to the root of that mount.
+  ##
+  ## The ID is the unique 64-bit one (Linux 6.8), or else the older one, which
+  ## can be reused after a mount is freed.  But no mount is freed while the
+  ## sandbox is set up, so either is good for comparing.
+  var sx: Statx
+  check(syscall(SYS_statx, fd, "".cstring, AT_EMPTY_PATH, STATX_MNT_ID_UNIQUE, addr sx),
+        "statx", "getting the mount ID", path=pathForErrors)
+  (MountId(sx.mntId), (sx.attributes and STATX_ATTR_MOUNT_ROOT) != 0)
+
+proc checkMountTarget(targetFd: cint, ownMounts: HashSet[MountId], override: bool,
+                      destPath: string) =
+  ## Fail if an earlier operation already mounted something at the destination,
+  ## opened as `targetFd`, unless `override` is set.
+  if override: return
+  let (id, isMountRoot) = statMount(targetFd, destPath)
+  if isMountRoot and id in ownMounts:
+    errno = EBUSY
+    raiseSandboxError("move_mount", "an earlier operation already mounted here " &
+                      "(specify 'override' to mount over it)", path=destPath)
+
+proc attachMount(mntFd, targetFd: cint, ownMounts: var HashSet[MountId], implicit: bool,
+                 destPath: string, note = "") =
+  ## Move the detached mount `mntFd` onto the destination opened as `targetFd`,
+  ## and remember it as our own mount, unless the operation is implicit.
+  check(syscall(SYS_move_mount, mntFd, "".cstring, targetFd, "".cstring,
+                MOVE_MOUNT_F_EMPTY_PATH or MOVE_MOUNT_T_EMPTY_PATH),
+        "move_mount", note, path=destPath)
+  # The mount keeps its ID when it is attached
+  if not implicit: ownMounts.incl(statMount(mntFd, destPath).id)
 
 proc openBindSource(op: Op): cint =
   ## Open the source of the bind-mount, by its path on the host.
@@ -162,18 +225,17 @@ proc canMountOnDetached*(): bool =
   if errno == EINVAL: return false
   raiseSandboxError("move_mount", "checking if mounting onto a detached mount is supported")
 
-proc mountFs*(rootFd: cint, fstype, dest: string, attrs: uint64, options = "") =
-  ## Mount a new instance of the filesystem `fstype` on `dest`, creating it as
-  ## a directory if necessary.  `attrs` and `options` are as for `createFs`.
-  ## `dest` is resolved within the directory `rootFd` (see fs_utils).
-  let targetFd = openOrCreateDirAt(rootFd, dest)
+proc mountFs(op: Op, rootFd: cint, ownMounts: var HashSet[MountId],
+             fstype: string, attrs: uint64, options = "") =
+  ## Mount a new instance of the filesystem `fstype` on `op.dest`, creating it
+  ## as a directory if necessary.  `attrs` and `options` are as for `createFs`.
+  ## `op.dest` is resolved within the directory `rootFd` (see fs_utils).
+  let targetFd = openOrCreateDirAt(rootFd, op.dest)
   defer: discard posix.close(targetFd)
-  let mntFd = createFs(fstype, attrs, options, dest)
+  checkMountTarget(targetFd, ownMounts, op.override, op.dest)
+  let mntFd = createFs(fstype, attrs, options, op.dest)
   defer: discard posix.close(mntFd)
-
-  check(syscall(SYS_move_mount, mntFd, "".cstring, targetFd, "".cstring,
-                MOVE_MOUNT_F_EMPTY_PATH or MOVE_MOUNT_T_EMPTY_PATH),
-        "move_mount", fstype, path=dest)
+  attachMount(mntFd, targetFd, ownMounts, op.implicit, op.dest, note=fstype)
 
 proc writeAll(fd: cint, data: string, pathForErrors: string) =
   ## Write all of `data` to `fd`, continuing after short writes
@@ -185,8 +247,8 @@ proc writeAll(fd: cint, data: string, pathForErrors: string) =
       raiseSandboxError("write", path=pathForErrors)
     written += n
 
-proc bindSingleSource(srcFd: cint, srcPath: string, rootFd: cint, destPath: string,
-                      readOnly, devices: bool) =
+proc bindSingleSource(op: Op, srcFd: cint, srcPath: string, rootFd: cint, destPath: string,
+                      ownMounts: var HashSet[MountId]) =
   ## Bind one source to the given destination path (in the current mount namespace).
   ## 
   ## srcFd must have be a detached bind-mount as returned by open_tree with
@@ -195,7 +257,8 @@ proc bindSingleSource(srcFd: cint, srcPath: string, rootFd: cint, destPath: stri
   ## accessible by name, when this procedure gets called.)
   ##
   ## destPath is resolved within the directory rootFd (see fs_utils).
-  ## 
+  ## The other settings are taken from `op`.
+  ##
   ## If the bind-mount is to be read-only, that attribute is applied to the whole 
   ## tree at once with mount_setattr(), unlike bwrap, which remounts each submount.
 
@@ -221,23 +284,26 @@ proc bindSingleSource(srcFd: cint, srcPath: string, rootFd: cint, destPath: stri
   let targetFd = if posix.S_ISDIR(st.st_mode): openOrCreateDirAt(rootFd, destPath)
                  else: openOrCreateFileAt(rootFd, destPath, Mode(UnixPermDefaultFile.uint16))
   defer: discard posix.close(targetFd)
+  checkMountTarget(targetFd, ownMounts, op.override, destPath)
 
   # Set attributes on bind-mount
   var attr = MountAttr(attrSet: MOUNT_ATTR_NOSUID)
-  if readOnly: attr.attrSet = attr.attrSet or MOUNT_ATTR_RDONLY
-  if not devices: attr.attrSet = attr.attrSet or MOUNT_ATTR_NODEV
+  if op.readOnly: attr.attrSet = attr.attrSet or MOUNT_ATTR_RDONLY
+  if not op.devices: attr.attrSet = attr.attrSet or MOUNT_ATTR_NODEV
   check(syscall(SYS_mount_setattr, srcFd, "".cstring, AT_EMPTY_PATH or AT_RECURSIVE,
                 addr attr, sizeof(attr)), "mount_setattr", path=srcPath)
 
   # Move what was already opened by open_tree onto the mount point
-  check(syscall(SYS_move_mount, srcFd, "".cstring, targetFd, "".cstring,
-                MOVE_MOUNT_F_EMPTY_PATH or MOVE_MOUNT_T_EMPTY_PATH),
-        "move_mount", path=destPath)
+  attachMount(srcFd, targetFd, ownMounts, op.implicit, destPath)
 
-proc applyOp*(op: Op, rootFd: cint) =
+proc applyOp*(op: Op, rootFd: cint, ownMounts: var HashSet[MountId]) =
   ## Apply the operation, with destination paths resolved within the directory
   ## `rootFd`, the sandbox's new root (see fs_utils).  Sources are resolved
   ## normally, i.e. on the host.
+  ##
+  ## `ownMounts` has the mounts that earlier operations have put at their
+  ## destinations (see checkMountTarget).  The caller starts with an empty set,
+  ## and passes the same one for each operation in turn.
   if op.ignoreIfDestExists:
     # Roughly speaking, skip if the destination exists.  We use O_NOFOLLOW (like `lstat`
     # instead of `stat`) so that a broken symlink (in the final path step) counts as
@@ -295,13 +361,12 @@ proc applyOp*(op: Op, rootFd: cint) =
           raiseSandboxError("open_tree", "opening a child entry as the bind source", path=srcPath)
         defer: discard posix.close(fileFd)
 
-        bindSingleSource(fileFd, srcPath, rootFd, op.dest & "/" & $fileName,
-                         op.readOnly, op.devices)
+        bindSingleSource(op, fileFd, srcPath, rootFd, op.dest & "/" & $fileName, ownMounts)
 
     # Bind the source directory/file/symlink itself
     else:
       defer: discard posix.close(srcFd)
-      bindSingleSource(srcFd, op.src, rootFd, op.dest, op.readOnly, op.devices)
+      bindSingleSource(op, srcFd, op.src, rootFd, op.dest, ownMounts)
 
   of opDir:
     discard posix.close(openOrCreateDirAt(rootFd, op.dest, Mode(op.dirPerm.uint16)))
@@ -309,7 +374,7 @@ proc applyOp*(op: Op, rootFd: cint) =
   of opTmpfs:
     var mountStr = "mode=0" & $op.tmpFsPerm
     if op.size >= 0: mountStr.add(fmt",size={op.size}")
-    mountFs(rootFd, "tmpfs", op.dest, MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV, mountStr)
+    op.mountFs(rootFd, ownMounts, "tmpfs", MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV, mountStr)
 
   of opSymlink:
     let (parentFd, name) = ensureParentDirAt(rootFd, op.dest)
@@ -328,10 +393,10 @@ proc applyOp*(op: Op, rootFd: cint) =
     check(fchmod(fd, mode), "fchmod", path=op.dest)
 
   of opProc:
-    mountFs(rootFd, "proc", op.dest, MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV or MOUNT_ATTR_NOEXEC)
+    op.mountFs(rootFd, ownMounts, "proc", MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV or MOUNT_ATTR_NOEXEC)
 
   of opDevpts:
-    mountFs(rootFd, "devpts", op.dest, MOUNT_ATTR_NOSUID or MOUNT_ATTR_NOEXEC, "newinstance,ptmxmode=0666,mode=620")
+    op.mountFs(rootFd, ownMounts, "devpts", MOUNT_ATTR_NOSUID or MOUNT_ATTR_NOEXEC, "newinstance,ptmxmode=0666,mode=620")
 
   of opMqueue:
-    mountFs(rootFd, "mqueue", op.dest, MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV or MOUNT_ATTR_NOEXEC)
+    op.mountFs(rootFd, ownMounts, "mqueue", MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV or MOUNT_ATTR_NOEXEC)

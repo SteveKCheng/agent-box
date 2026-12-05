@@ -91,6 +91,10 @@ const
   O_NOFOLLOW* = cint(0o400000)
   RESOLVE_IN_ROOT* = 0x10'u64
 
+  STATX_MNT_ID* = 0x1000'u32               # mount ID (Linux 5.8)
+  STATX_MNT_ID_UNIQUE* = 0x4000'u32        # mount ID never reused (Linux 6.8)
+  STATX_ATTR_MOUNT_ROOT* = 0x2000'u64      # root of a mount (Linux 5.8)
+
 var
   SYS_clone* {.importc, header: "<sys/syscall.h>".}: clong
   SYS_pivot_root* {.importc, header: "<sys/syscall.h>".}: clong
@@ -105,6 +109,7 @@ var
   SYS_landlock_restrict_self* {.importc, header: "<sys/syscall.h>".}: clong
   SYS_close_range* {.importc, header: "<sys/syscall.h>".}: clong
   SYS_pidfd_open* {.importc, header: "<sys/syscall.h>".}: clong
+  SYS_statx* {.importc, header: "<sys/syscall.h>".}: clong
 
 type
   LandlockRulesetAttr* = object
@@ -124,6 +129,17 @@ type
   SockFprog* = object      # struct sock_fprog
     len*: cushort
     filter*: ptr SockFilter
+  Statx* = object          # struct statx, only the parts we use; 256 bytes
+    mask*: uint32                # STATX_* bits for the fields filled in
+    blksize: uint32
+    attributes*: uint64          # STATX_ATTR_* bits
+    unused1: array[40, byte]     # nlink .. blocks
+    attributesMask*: uint64      # STATX_ATTR_* bits the filesystem supports
+    unused2: array[80, byte]     # timestamps, device numbers
+    mntId*: uint64
+    unused3: array[104, byte]
+
+static: doAssert sizeof(Statx) == 256
 
 proc syscall*(number: clong): clong {.importc, header: "<unistd.h>", varargs.}
 proc mount*(src, target, fstype: cstring, flags: culong, data: cstring): cint

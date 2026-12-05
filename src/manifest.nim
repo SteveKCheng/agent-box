@@ -128,7 +128,7 @@ type
   ## Keywords in the manifest that are either present or not present, 
   ## and do not take values
   FlagName = enum 
-    dev, ro, rw, tmpfs, dir, symlink, children, `try`
+    dev, ro, rw, tmpfs, dir, symlink, children, `try`, override
 
   ## Keywords in the manifest that take an argument
   SettingName = enum 
@@ -219,23 +219,27 @@ proc parseManifestEntry(baseDir: string, opField: string, fields: seq[string]): 
          devices: true, 
          optional: consumeFlag(FlagName.`try`), 
          children: consumeFlag(FlagName.children),
-         noFollowSymlink: consumeFlag(FlagName.symlink))
+         noFollowSymlink: consumeFlag(FlagName.symlink),
+         override: consumeFlag(FlagName.override))
     elif consumeFlag(FlagName.ro): 
       Op(kind: opBind, src: consumeSrc(), dest: consumeDest(),
          readOnly: true, 
          optional: consumeFlag(FlagName.`try`), 
          children: consumeFlag(FlagName.children),
-         noFollowSymlink: consumeFlag(FlagName.symlink))
+         noFollowSymlink: consumeFlag(FlagName.symlink),
+         override: consumeFlag(FlagName.override))
     elif consumeFlag(FlagName.rw): 
       Op(kind: opBind, src: consumeSrc(), dest: consumeDest(),
          readOnly: false, 
          optional: consumeFlag(FlagName.`try`), 
          children: consumeFlag(FlagName.children),
-         noFollowSymlink: consumeFlag(FlagName.symlink))
+         noFollowSymlink: consumeFlag(FlagName.symlink),
+         override: consumeFlag(FlagName.override))
     elif consumeFlag(FlagName.tmpfs): 
       Op(kind: opTmpfs, dest: consumeSrc(), 
          tmpfsPerm: consumeSetting(SettingName.perm, UnixPermDefaultDir, parseUnixPerm),
-         size: consumeSetting(SettingName.size, -1'i64, parseStorageSize))
+         size: consumeSetting(SettingName.size, -1'i64, parseStorageSize),
+         override: consumeFlag(FlagName.override))
     elif consumeFlag(FlagName.dir): 
       Op(kind: opDir, dest: consumeSrc(),
          dirPerm: consumeSetting(SettingName.perm, UnixPermDefaultDir, parseUnixPerm))
