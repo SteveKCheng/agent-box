@@ -2,40 +2,10 @@ import std/[os, posix, algorithm, monotimes, times, tables]
 import ./failure
 import ./linux
 
-# ------------------------------------------------------------- Signal dispositions
-#
-# The command inherits the signal dispositions we started with: signals
-# ignored by our caller stay ignored (as with nohup, or a background job
-# of a non-interactive shell, which ignores SIGINT and SIGQUIT), and the
-# others are at their default. Nim's runtime gets in the way: it ignores
-# SIGPIPE, and ignored signals survive exec(), so a program writing to a
-# closed pipe would get EPIPE instead of dying of SIGPIPE (`yes | head`);
-# and it catches SIGINT, so a SIGINT our caller ignored would no longer
-# be. startup_signals.c records the dispositions before Nim's runtime
-# changes them.
-
-{.compile: "startup_signals.c".}
-proc agentBoxIgnoredAtStart(sig: cint): cint {.importc: "agent_box_ignored_at_start".}
-
-proc ignoredAtStart(sig: cint): bool =
-  ## Whether `sig` was ignored when agent-box started
-  agentBoxIgnoredAtStart(sig) != 0
-
-proc restoreSignalDispositions() =
-  ## Back to the dispositions we started with, before exec(). (exec()
-  ## resets caught signals to their default by itself, but not ignored
-  ## ones.)
-  for sig in 1.cint .. 64:
-    if sig == SIGKILL or sig == SIGSTOP: continue
-    # Fails, with EINVAL, for the signals the C library reserves
-    discard signal(sig, if ignoredAtStart(sig): SIG_IGN else: SIG_DFL)
-
 proc execCommand*(argv: seq[string], env: seq[string]) {.noreturn.} =
   # Only now do we know the PID: the init's fork() has happened, if any
   for name in env: 
     putEnv(name, $getpid())
-
-  restoreSignalDispositions()
 
   let c_argv = allocCStringArray(argv)
   discard execvp(c_argv[0], c_argv)
@@ -51,15 +21,14 @@ proc blockSignals*(origMask: var Sigset): Sigset =
   ## Block SIGCHLD and the signals we forward, to read them synchronously
   ## with sigwaitinfo(): no signal handlers, and no signals lost in between.
   ## Signals ignored when we start stay ignored, as in specchio (children
-  ## inherit that).
+  ## inherit that). The dispositions we see are our caller's only because
+  ## Nim's runtime leaves them alone, with -d:noSignalHandler (nim.cfg).
   discard sigemptyset(result)
   discard sigaddset(result, SIGCHLD)
   for sig in forwardedSignals:
-    # As we started: by now, Nim's runtime catches SIGINT whatever our
-    # caller did (see restoreSignalDispositions). We ignore it again,
-    # or Nim's handler would make us exit on it.
-    if ignoredAtStart(sig): discard signal(sig, SIG_IGN)
-    else: discard sigaddset(result, sig)
+    var current: Sigaction
+    discard getSigaction(sig, nil, current)
+    if current.sa_handler != SIG_IGN: discard sigaddset(result, sig)
   discard check(sigprocmask(SIG_BLOCK, result, origMask), "sigprocmask")
 
 proc dropInherited*(keep: openArray[cint] = []) =
