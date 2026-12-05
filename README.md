@@ -36,6 +36,25 @@ brings up a shell inside the sandbox, with the files/directories available speci
 
 For details, see [agent-box's manual page](manual.md).
 
+# Software requirements
+
+To run:
+
+  - Linux kernel 6.12 or later
+
+To build:
+
+  - Nim 2 compiler
+  - GNU Make
+  - Header files for the C library
+  - [Ronn-NG](https://github.com/apjanke/ronn-ng): builds manual pages from Markdown
+
+# How to build
+
+  1. [Download Nim](https://nim-lang.org/install_unix.html) and install it on your system.
+  2. Install Ronn-NG and make sure its `ronn` command is accessible on your `PATH`.
+  3. Type `make` in the top-level directory of a check-out of this repository.
+
 # How is `agent-box` different from `bwrap`
 
 Originally, earlier, the author had in fact used [Bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) 
