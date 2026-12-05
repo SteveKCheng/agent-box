@@ -82,6 +82,7 @@ type Config = object
     progName: string
     ops: seq[Op]
     env: seq[EnvSetting]
+    finalDir: string              # working directory for sandboxed program
     command: seq[string]          # arguments vector to program to exec
     hostName: string
     shareNet: bool
@@ -232,7 +233,7 @@ Usage: agent-box [OPTIONS] [--] [program args...]
       --tmpfs DEST[:OPT]     Mount a new tmpfs
       --dir DEST[:OPT]       Create a directory
       --symlink TARGET:DEST[:OPT] Create a symbolic link
-      
+      --chdir PATH           Change to the directory PATH before starting program
   -h, --host-name NAME       Set the host name in the sandbox.
   -N, --share-net            Share the network with the host, or outer sandbox.
       --no-user-db           Do not generate /etc/passwd, /etc/group.
@@ -262,6 +263,7 @@ type Options = object
   noUserDb, noHostDb, noMachineId: bool
   envFiles, manifests: seq[string]
   envSettings: seq[EnvSetting]
+  finalDir: string
   ops: seq[Op]
   pidEnv: seq[string]
   stopTimeout: float
@@ -343,6 +345,11 @@ proc parseCommandLine(progName: string, args: seq[string]): Options =
       if isValidEnvName(v): result.pidEnv.add(v)
       else: reportError("invalid environment variable name", v)
     of "-m", "--manifest": result.manifests.add value()
+
+    of "--chdir":
+      result.finalDir = value()
+      if not hasConsumedValue and result.finalDir == "":
+        reportError("argument to --chdir may not be empty", arg)
 
     of "--ro", "--rw", "--dev", "--ro-bind", "--rw-bind", "--dev-bind", "--tmpfs", "--dir", "--symlink":
       let v = value()
@@ -532,6 +539,8 @@ proc buildConfig(progName: string, o: Options): Config =
   c.useInit = not o.noInit and (c.pidNs or isPid1)
   c.stopTimeout = o.stopTimeout
   c.pidEnv = o.pidEnv
+  c.finalDir = o.finalDir
+
   return c
 
 # ------------------------------------------------------------- Inside the sandbox
@@ -582,7 +591,7 @@ proc setUpSandbox(c: var Config) =
   # Mounting onto a detached mount requires Linux 6.15.  On older kernels, the
   # new root is attached to a temporary directory in TMPDIR (or /tmp) instead, in
   # this process's mount namespace only, and the directory is removed afterwards.
-  let origCwd = getCurrentDir()
+  let origCwd = if c.finalDir != "": c.finalDir else: getCurrentDir()
   let newRoot = createFs("tmpfs", MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV, "mode=0755", "/")
   defer: discard posix.close(newRoot)
 
@@ -666,10 +675,11 @@ proc setUpSandbox(c: var Config) =
     if name == "HOME": home = value
 
   # Current directory from the host might not exist in the sandbox.
-  # If it does not, try what HOME points to.  If that does not work, 
-  # report the error since it was supposed to be set properly.
+  # If it does not, try what HOME points to, unless the user explicitly
+  # specified --chdir.  If that does not work, report the error since
+  # HOME was supposed to be set properly.
   if chdir(origCwd.cstring) < 0:
-    if errno != ENOENT: 
+    if errno != ENOENT or c.finalDir != "":
       raiseSandboxError("chdir", "changing current directory to start sandbox", origCwd)
     if chdir(home.cstring) < 0:
       if errno != ENOENT: 

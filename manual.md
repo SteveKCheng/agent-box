@@ -58,7 +58,7 @@ If any one of the above-mentioned files is already present after processing the 
 filesystem/mount operations from the command-line, agent-box will not overwrite it.  So the above
 3 options are only required if you do not want the files to be present at all.
 
-### Setting environment variables
+### Setting up the environment for the program
 
   * `-e`, `--env` NAME[`=`VALUE]:
     Set an environment variable NAME in the sandbox, to VALUE.
@@ -75,6 +75,17 @@ filesystem/mount operations from the command-line, agent-box will not overwrite 
   * `-E`, `--env-file` PATH:
     File with settings for environment variables, one per line, in the same format as 
     what the `--env` option takes.
+
+  * `--chdir` PATH:
+    Changes to the given directory (current working directory) before starting the
+    target program inside the sandbox.
+
+    If not specified, agent-box will first try to change the working directory
+    to what it was started with, as a path (string).  Note that the same path
+    might not exist in the sandbox's filesystem or refer to a different directory.
+    If that directory does not exist, agent-box tries switching to what is referred
+    to by the `HOME` environment variable.  The sandbox will fail to start if even
+    the `HOME` directory does not exist.
 
 ### Setting up the network
 
@@ -275,6 +286,10 @@ The following environment variables, if set or passed through, have special mean
   * `HOME`:
     Sets the home directory of the sandbox user.  This directory will appear in the
     automatically-generated user database, `/etc/passwd`.
+
+    This directory is also the fallback for the current working directory if `--chdir`
+    has not been specified, and the path of the current working directory of the host
+    does not exist in the sandbox.
 
   * `LOGNAME`:
     The Unix name of the sandbox user.  This name will appear in the automatically-generated
