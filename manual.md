@@ -170,7 +170,7 @@ be included as part of a field.  Inside double-quotes, the following character e
 are accepted:
 
   * `\r`, `\n`: stands for the ASCII carriage-return, ASCII newline respectively
-  * '\"`, `\'`, `\\`, `\$`, '\`': the character after the '\\` character is included literally
+  * `\"`, `\'`, `\\`, `\$`, `` \` ``: the character after the `\` character is included literally
 
 Also, a double-quote character that is doubled (`""`) inside a quoted string is treated 
 as one literal double-quote character (`"`).
