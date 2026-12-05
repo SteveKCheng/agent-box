@@ -27,9 +27,9 @@ proc reportInputFileError*(progName: string, path: string, line, column: int, ms
 ## agent-box's own exception for OS-level errors, to attach contextual information
 ## to report to the user.
 type SandboxError* = object of CatchableError
-  errorCode: OSErrorCode      ## error code reported from kernel / libc
+  errorCode*: OSErrorCode     ## error code reported from kernel / libc
   operation: string           ## name of the function that failed
-  note: string                ## any additional information about the operation
+  note*: string               ## any additional information about the operation
   path: string                ## the relevant path that the operation failed on
 
 ## Raises SandboxError, with the last POSIX error code, plus contextual

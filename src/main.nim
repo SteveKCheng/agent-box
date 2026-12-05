@@ -558,6 +558,54 @@ proc mapIds(insideUid, outsideUid: Uid, insideGid, outsideGid: Gid) =
   writeProcFile("/proc/self/uid_map", $insideUid & " " & $outsideUid & " 1")
   writeProcFile("/proc/self/gid_map", $insideGid & " " & $outsideGid & " 1")
 
+# ------------------------------------------------------------- Explaining namespace failures
+#
+# The kernel says why creating namespaces failed only through errno, which is
+# ambiguous (EINVAL is also for invalid combinations of flags), so after a
+# failure, look in /proc for the likely cause, to tell the user.
+
+const namespaceKinds = [(CLONE_NEWUSER, "user", "CONFIG_USER_NS"),
+                        (CLONE_NEWNS, "mnt", ""), (CLONE_NEWIPC, "ipc", "CONFIG_IPC_NS"),
+                        (CLONE_NEWCGROUP, "cgroup", "CONFIG_CGROUPS"),
+                        (CLONE_NEWNET, "net", "CONFIG_NET_NS"),
+                        (CLONE_NEWUTS, "uts", "CONFIG_UTS_NS"), (CLONE_NEWPID, "pid", "CONFIG_PID_NS")]
+
+proc readSysctl(path: string): string =
+  try: readFile(path).strip() except IOError: ""
+
+proc userNamespacePolicyNote(): string =
+  ## Why the system might not let us create (usable) user namespaces
+  if readSysctl("/proc/sys/kernel/unprivileged_userns_clone") == "0":
+    "unprivileged user namespaces are disabled (sysctl kernel.unprivileged_userns_clone)"
+  elif readSysctl("/proc/sys/kernel/apparmor_restrict_unprivileged_userns") == "1":
+    "unprivileged user namespaces are restricted by AppArmor " &
+      "(sysctl kernel.apparmor_restrict_unprivileged_userns); " &
+      "agent-box needs an AppArmor profile that allows userns"
+  else:
+    "creating user namespaces might be blocked by a security policy, " &
+      "or by a seccomp filter (as in many containers)"
+
+proc namespaceFailureNote(flags: int): string =
+  ## Explanation for unshare/clone with `flags` failing.  errno is preserved.
+  let err = errno
+  defer: errno = err
+  var missing, disabled: seq[string]
+  for (flag, name, config) in namespaceKinds:
+    if (flags and flag) == 0: continue
+    if config != "" and not symlinkExists("/proc/self/ns/" & name):
+      missing.add(name & " (" & config & ")")
+    if readSysctl("/proc/sys/user/max_" & name & "_namespaces") == "0":
+      disabled.add("user.max_" & name & "_namespaces")
+  if err == EINVAL and missing.len > 0:
+    "the kernel does not support these namespaces: " & missing.join(", ")
+  elif err == ENOSPC and disabled.len > 0:
+    "namespaces disabled by sysctl " & disabled.join(", ")
+  elif err == ENOSPC:
+    "limit on the number of namespaces reached (see sysctls user.max_*_namespaces)"
+  elif err == EPERM or err == EACCES:
+    userNamespacePolicyNote()
+  else: ""
+
 proc bringUpLoopback() =
   let s = check(cint(socket(AF_INET, SOCK_DGRAM, 0)), "socket")
   defer: discard posix.close(SocketHandle(s))
@@ -569,7 +617,13 @@ proc bringUpLoopback() =
 
 proc setUpSandbox(c: var Config) =
   # In ns1, become root
-  mapIds(0, c.outerUid, 0, c.outerGid)
+  try:
+    mapIds(0, c.outerUid, 0, c.outerGid)
+  except SandboxError as e:
+    # AppArmor on Ubuntu lets the user namespace be created, but without
+    # the capabilities to set it up
+    if e.errorCode.cint in [EPERM, EACCES]: e.note = userNamespacePolicyNote()
+    raise
 
   if c.hostName != "":
     check(sethostname(c.hostName.cstring, csize_t(c.hostName.len)), "sethostname")
@@ -727,7 +781,7 @@ proc main(progName: string, args: seq[string]) =
     # Become the sandbox: whoever started us keeps our PID, and their
     # signals, Ctrl-C, and wait() go straight to the init or the program.
     try:
-      check(unshare(cint(flags)), "unshare")
+      if unshare(cint(flags)) < 0: raiseSandboxError("unshare", namespaceFailureNote(flags))
       setUpSandbox(c)
       if c.useInit: runInit(c.command, c.pidEnv, c.stopTimeout, waitSet, origMask)
       execCommand(c.command, c.pidEnv)
@@ -740,7 +794,8 @@ proc main(progName: string, args: seq[string]) =
   check(pipe2(deathPipe, O_CLOEXEC or O_NONBLOCK), "pipe2")
 
   flags = flags or CLONE_NEWPID or SIGCHLD.int
-  let pid = Pid(check(syscall(SYS_clone, clong(flags), nil, nil, nil, nil), "clone"))
+  let pid = Pid(syscall(SYS_clone, clong(flags), nil, nil, nil, nil))
+  if pid < 0: raiseSandboxError("clone", namespaceFailureNote(flags))
 
   if pid == 0:
     # Child: becomes the sandbox, as PID 1 of the new PID namespace
