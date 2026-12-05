@@ -44,6 +44,20 @@ in a manifest file.
 
 See [MANIFESTS] below for details on each operation available.
 
+The following options suppress certain configuration files that would otherwise be automatically
+generated inside the sandbox:
+
+  * `--no-user-db`:
+    Do not generate the files `/etc/passwd` and `/etc/group`.
+  * `--no-host-db`:
+    Do not generate the file `/etc/hosts`.
+  * `--no-machine-id`:
+    Do not generate the file `/etc/machine-id`.
+
+If any one of the above-mentioned files is already present after processing the manifests and
+filesystem/mount operations from the command-line, agent-box will not overwrite it.  So the above
+3 options are only required if you do not want the files to be present at all.
+
 ### Setting environment variables
 
   * `-e`, `--env` NAME[`=`VALUE]:
