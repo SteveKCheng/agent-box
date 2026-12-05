@@ -303,6 +303,18 @@ The following environment variables, if set or passed through, have special mean
     Sets the global temporary directory.  Agent-box creates a temporary directory at
     this location, or `/tmp` if unspecified, as a `tmpfs` mount.
 
+If `HOME`, `LOGNAME` or `SHELL` is not set for the sandbox, agent-box takes the
+value from the host's user database, and failing that, from its own environment.
+
+These values, and the name of the user's primary group (from the host), are written
+into `/etc/passwd` and `/etc/group` as they are.  Agent-box does not restrict them
+to any character set or length: user names with spaces, `@`, or non-ASCII letters,
+such as those from Active Directory, work as well as any other.  The only exceptions
+are `:` and newlines, which these files use as delimiters and cannot represent; agent-box
+refuses to start if any of the values contains them.  With `--no-user-db`, these
+files are not generated, and the values are passed through without any restriction.
+`HOME` must always be an absolute path.
+
 ## DIFFERENCES FROM BUBBLEWRAP
 
 [Bubblewrap](https://github.com/containers/bubblewrap), which provides the `bwrap`

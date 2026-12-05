@@ -82,6 +82,7 @@ type ExitCode* = enum
   mountError = 3,             ## Problem with setting up the mount/filesystem namespace
   invalidHome = 4,            ## Home directory is invalid
   invalidTmpDir = 5,          ## Temporary directory is invalid
+  invalidUserDb = 6,          ## User information cannot be written to /etc/passwd, /etc/group
   unspecifiedError = 10       ## Some error that has not been categorized
 
 ## Generic error to quit the agent-box program after other errors have been

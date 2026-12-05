@@ -415,6 +415,19 @@ proc generateUserDatabase(ops: var seq[Op], targetUid: Uid, targetGid: Gid, user
   assert userInfo.userName.len != 0
   assert userInfo.groupName.len != 0
 
+  # The file formats have no escaping: fields are separated by ':', and
+  # entries by newlines.  Anything else goes, as with names from NSS.
+  var bad: seq[string]
+  for (what, value) in [("user name (LOGNAME)", userInfo.userName),
+                        ("home directory (HOME)", userInfo.home),
+                        ("shell (SHELL)", userInfo.shell),
+                        ("group name", userInfo.groupName)]:
+    if ':' in value or '\n' in value: bad.add(what)
+  if bad.len > 0:
+    raiseProgramError(ExitCode.invalidUserDb,
+      bad.join(", ") & ": contains ':' or a newline, which /etc/passwd and /etc/group " &
+      "cannot represent; use --no-user-db to not generate them")
+
   var passwdContents = ""
   var groupContents = ""
 

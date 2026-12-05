@@ -11,6 +11,7 @@ cd "$(dirname -- "$0")"
 
 all_cases=(
   "test-manifest.sh"
+  "test-user-db.sh"
   "test-escape.sh"
   "test-fds.sh"
   "test-seccomp.sh"
