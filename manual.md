@@ -18,22 +18,11 @@ inside it.
   * `--help`:
     Display brief usage information on agent-box.
 
-### Setting environment variables
-
-  * `-E`, `--env-file` PATH:
-    File with settings for environment variables, one per line.
-
-  * `-e`, `--env` NAME[=VALUE]:
-    Set an environment variable.  
-
-  * `-r`, `--root`:
-    Become root (UID=0) inside the sandbox
-
 ### Setting up the filesystem / mount namespace
 
   * `-m`, `--manifest` PATH:
     Specify a file listing paths to mount or create inside the sandbox.
-    The format of this file is described under [MANIFESTS].
+    The format of this file is described under the section [MANIFESTS].
 
 The following options specify filesystem / mount operations on the command line.  They behave
 equivalently to the keyword of the same name in a manifest.  The sub-argument OPTS may 
@@ -55,10 +44,43 @@ in a manifest file.
 
 See [MANIFESTS] below for details on each operation available.
 
-### Setting up the network namespace
+### Setting environment variables
+
+  * `-e`, `--env` NAME[`=`VALUE]:
+    Set an environment variable NAME in the sandbox, to VALUE.
+
+    If only the NAME is specified, without `=` (and VALUE after it), the value of the environment
+    variable is what agent-box inherited from its environment.  In the case that the environment
+    variable does not exist, it stays unset in the sandbox.  
+
+    (Note that with `=`, it is possible to set the environment variable to an empty string.)
+
+    A few environment variables are interpreted by agent-box in setting up the sandbox;
+    see the section [ENVIRONMENT] for more details.
+
+  * `-E`, `--env-file` PATH:
+    File with settings for environment variables, one per line, in the same format as 
+    what the `--env` option takes.
+
+### Setting up the network
 
   * `-N`, `--share-net`:
     If set, the sandbox shares its network namespace with the host.
+
+  * `--host-name` NAME:
+    Sets the host name of the sandbox.
+
+    Setting the host name requires the ‘UTS namespace’ to be unshared.  Agent-box will
+    automatically do so, unless `--share-net` has been specified *and* `--host-name` has
+    not been explicitly specified.  
+
+    If `--host-name` is not specified, and neither is `--share-net`, then agent-box
+    sets a default host name for the sandbox, different from the host.
+
+### Setting up the user identity in the sandbox
+
+  * `-r`, `--root`:
+    Become root (UID=0) inside the sandbox
 
 ### Process control
 
