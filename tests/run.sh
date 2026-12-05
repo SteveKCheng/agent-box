@@ -15,6 +15,7 @@ all_cases=(
   "test-fds.sh"
   "test-seccomp.sh"
   "test-init.sh"
+  "test-dispositions.sh"
   "test-signals.sh top"
   "test-signals.sh group"
   "test-signals.sh kill"
