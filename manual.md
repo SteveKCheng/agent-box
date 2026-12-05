@@ -87,6 +87,10 @@ filesystem/mount operations from the command-line, agent-box will not overwrite 
     to by the `HOME` environment variable.  The sandbox will fail to start if even
     the `HOME` directory does not exist.
 
+  * `--no-term-env`:
+    Do not implicitly pass through terminal-related environment variables `TERM`
+    and `COLORTERM`, when agent-box runs on a terminal.  See [ENVIRONMENT] for details.
+
 ### Setting up the network
 
   * `-N`, `--share-net`:
@@ -279,7 +283,7 @@ The following parameters are available:
 ## ENVIRONMENT
 
 Agent-box does not pass environment variables to the sandbox unless explicitly requested,
-with the exception of `TERM`.
+with the exceptions listed below.
 
 The following environment variables, if set or passed through, have special meanings:
 
@@ -298,6 +302,14 @@ The following environment variables, if set or passed through, have special mean
   * `SHELL`:
     Sets the path to the preferred shell of the sandbox user. This setting will be 
     reflected in the automatically-generated user database, `/etc/passwd`.
+
+  * `TERM`, `COLORTERM`:
+    These variables are automatically passed through to the sandbox when agent-box is 
+    started from a terminal.  Precisely, this occurs when at least one of stdin, stdout, 
+    or stderr is a terminal or PTY, and *none* of the 2 variables have been exported
+    through the `--env` or related options.
+
+    To suppress this behavior, pass `--no-term-env` to agent-box.
 
   * `TMPDIR`:
     Sets the global temporary directory.  Agent-box creates a temporary directory at

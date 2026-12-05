@@ -74,6 +74,7 @@ type UnixUserInfo* = object
   userName*: string     ## Unix name of the user
   groupName*: string    ## Name of the Unix group the user belongs to
   tmpDir*: string       ## temporary dir (can be overriden as TMPDIR by the user)
+  hasTerminal*: bool    ## true if user overridden TERM or COLORTERM env. variables
 
 proc buildEnvironmentConfig*(progName: string, 
                              envFiles: seq[string],
@@ -99,9 +100,6 @@ proc buildEnvironmentConfig*(progName: string,
   
   var env = newSeq[EnvSetting]()
 
-  # Add first, so it may be overridden by user
-  env.add ("TERM", getEnv("TERM"))
-
   for inputPath in envFiles:
     for (row, line) in configLines2(inputPath): 
       if not env.tryAddEnvSetting(line):
@@ -120,6 +118,7 @@ proc buildEnvironmentConfig*(progName: string,
       of "SHELL": userInfo.shell = entry.value
       of "LOGNAME": userInfo.userName = entry.value
       of "TMPDIR": userInfo.tmpDir = entry.value
+      of "TERM", "COLORTERM": userInfo.hasTerminal = true
 
   return env
 

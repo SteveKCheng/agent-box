@@ -96,7 +96,7 @@ type Config = object
 proc file(self: var seq[Op], dest, content: string, mode = UnixPermDefaultFile) =
   self.add Op(kind: opFile, dest: dest, content: content, fileMode: mode, ignoreIfDestExists: true)
 
-proc addBasicDev(self: var seq[Op]) =
+proc addBasicDev(self: var seq[Op]): bool =
   ## Add mount/filesystem operations to create a minimal /dev that is 
   ## required to run basic programs in Linux.
   ##
@@ -114,14 +114,19 @@ proc addBasicDev(self: var seq[Op]) =
   ##     extra command-line parameters to agent-box.
   ##     It is silently skipped if the kernel lacks POSIX message queues
   ##     (CONFIG_POSIX_MQUEUE=n).
-  ##   - /dev/ttyN (for N=0,2) may be present if stdin/stderr are TTY
-  ##     devices (from the host) different from stdout.
+  ##   - /dev/tty{-input,-output} may be present if stdin/stdout are TTY
+  ##     devices (from the host) different from stderr.
   ## 
   ## For reference, POSIX requires only the following devices in /dev:
   ##   - /dev/console
   ##   - /dev/null
   ##   - /dev/tty
   ## See: https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap10.html
+  ## 
+  ## This proc returns whether at least one of stdin/stdout/stderr is 
+  ## a terminal, detected as part of binding their device nodes.  
+  ## That information is needed later on to decide whether terminal-related
+  ## environment variables should be propagated to the sandbox.
 
   proc symlink(self: var seq[Op], target, dest: string) =
     self.add Op(kind: opSymlink, target: target, dest: dest)
@@ -131,6 +136,8 @@ proc addBasicDev(self: var seq[Op]) =
 
   for path in ["/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty"]:
     self.add Op(kind: opBind, src: path, dest: path, devices: true, optional: false)
+
+  self.add Op(kind: opMqueue, dest: "/dev/mqueue")
 
   # Enable sandboxed programs to create pseudo-terminals
   self.add Op(kind: opDevpts, dest: "/dev/pts")
@@ -206,7 +213,9 @@ proc addBasicDev(self: var seq[Op]) =
     if fdIsTty[0] and (fd == 0 or nodeInfo[0] != nodeInfo[fd]):
       self.add Op(kind: opBind, src: $posix.ttyname(0), dest: "/dev/tty-stdin", devices: true)
 
-  self.add Op(kind: opMqueue, dest: "/dev/mqueue")
+    return true
+
+  return false
 
 # ------------------------------------------------------------- Input files
 
@@ -228,6 +237,8 @@ Usage: agent-box [OPTIONS] [--] [program args...]
       --pid-env NAME         Set env. variable NAME to the program's PID, as
                              seen in the sandbox, e.g. LISTEN_PID or
                              SYSTEMD_EXEC_PID for systemd's socket activation
+      --no-term-env          Do not pass on the env. var. TERM and COLORTERM 
+                             even if running on a terminal or PTY.
   -m, --manifest PATH        File listing paths to mount
       --ro SRC[:DEST[:OPT]]  Bind-mount a path read-only
       --rw SRC[:DEST[:OPT]]  Bind-mount a path read/write
@@ -262,7 +273,7 @@ the init itself.
 type Options = object
   hostName: string
   root, shareNet, dryRun, noInit, noPidNs: bool
-  noUserDb, noHostDb, noMachineId: bool
+  noTermEnv, noUserDb, noHostDb, noMachineId: bool
   envFiles, manifests: seq[string]
   envSettings: seq[EnvSetting]
   finalDir: string
@@ -346,6 +357,9 @@ proc parseCommandLine(progName: string, args: seq[string]): Options =
       if not hasConsumedValue: break
       if isValidEnvName(v): result.pidEnv.add(v)
       else: reportError("invalid environment variable name", v)
+
+    of "--no-term-env": result.noTermEnv = true
+
     of "-m", "--manifest": result.manifests.add value()
 
     of "--chdir":
@@ -508,7 +522,12 @@ proc buildConfig(progName: string, o: Options): Config =
                               readOnly: false, optional: false)
   c.ops.add(procOp)
 
-  c.ops.addBasicDev()
+  let hasTerminal = c.ops.addBasicDev()
+
+  # Implicitly pass on environment variables for terminal
+  if hasTerminal and not o.noTermEnv and not userInfo.hasTerminal:
+    for envName in ["TERM", "COLORTERM" ]:
+      if existsEnv(envName): c.env.add (envName, getEnv(envName))
 
   # Implicitly add TMPDIR if user did not specify one
   c.ops.add Op(kind: opTmpfs, dest: userInfo.tmpDir, tmpFsPerm: UnixPermTempDir, size: -1)
