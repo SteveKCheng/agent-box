@@ -1,5 +1,6 @@
 nim-cache/
 agent-box
+agent-box.1
 tests/workspace/
 tests/scratch/
 tests/logs/
