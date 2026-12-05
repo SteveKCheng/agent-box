@@ -668,12 +668,12 @@ proc setUpSandbox(c: var Config) =
   # Current directory from the host might not exist in the sandbox.
   # If it does not, try what HOME points to.  If that does not work, 
   # report the error since it was supposed to be set properly.
-  try: 
-    setCurrentDir(origCwd)
-  except OSError: 
-    try: 
-      setCurrentDir(home)
-    except OSError:
+  if chdir(origCwd.cstring) < 0:
+    if errno != ENOENT: 
+      raiseSandboxError("chdir", "changing current directory to start sandbox", origCwd)
+    if chdir(home.cstring) < 0:
+      if errno != ENOENT: 
+        raiseSandboxError("chdir", "changing current directory to start sandbox", home)
       raiseProgramError(ExitCode.invalidHome, "HOME directory does not exist in the sandbox")
 
 # ------------------------------------------------------------- Main
