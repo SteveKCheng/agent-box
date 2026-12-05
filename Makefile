@@ -9,6 +9,6 @@ test: agent-box $(test_helpers)
 $(test_helpers): tests/%: tests/%.nim nim.cfg src/linux.nim
 	nim compile -d:release --hints:off --nimcache:./nim-cache/$* -o:"$@" "$<"
 $(manual_page): manual.md
-	ronn --pipe --roff "$<" > "$@"
+	ronn --pipe --roff "$<" >"$@" || rm -f "$@"
 clean:
 	rm -rf agent-box $(test_helpers) $(manual_page) nim-cache
