@@ -94,7 +94,13 @@ filesystem/mount operations from the command-line, agent-box will not overwrite 
 ### Setting up the user identity in the sandbox
 
   * `-r`, `--root`:
-    Become root (UID=0) inside the sandbox
+    Become ‘fake’ root, i.e. UID=0, GID=0, inside the sandbox.
+
+    If not specified, the sandbox's UID/GID becomes the same as the Unix user executing
+    agent-box on the host.  With this default, normal applications would see the ownership
+    of your personal files inside the sandbox no differently than if they are running
+    outside the sandbox, which is important for sharing them between sandboxes and the
+    host.
 
 ### Process control
 
