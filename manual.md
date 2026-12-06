@@ -50,9 +50,6 @@ See [MANIFESTS] below for details on each operation available.
   * `--no-tmp`:
     Do not generate a temporary directory for `TMPDIR` (defaulting to `/tmp` if `TMPDIR` is unset).
 
-Files such as `/etc/passwd` are not generated unless a manifest or `--generate`
-asks for them; see the `generate` operation in [MANIFESTS].
-
 ### Setting up the environment for the program
 
   * `-e`, `--env` NAME[`=`VALUE]:
@@ -173,17 +170,17 @@ an operation, listed with what arguments they take in the other fields:
   * `symlink` TARGET DEST:
     Create a symbolic link
   * `generate` FILE:
-    Generate a file with contents appropriate for the sandbox.  FILE is not an
-    arbitrary path, but names one of the following files, which is generated at
+    Generate a file with contents appropriate for the sandbox.  FILE cannot be an
+    arbitrary path, but must name one of the following files, which is generated at
     that path:
 
-      * `/etc/passwd`: the user database, with entries for the sandbox user,
-        `root` and `nobody`; see [ENVIRONMENT]
-      * `/etc/group`: the group database, with entries for the sandbox user's
-        primary group, `root` and `nobody`
-      * `/etc/hosts`: maps `localhost` and the sandbox's host name to the
-        loopback addresses
-      * `/etc/machine-id`: a new, random machine ID
+    • `/etc/passwd`: the user database, with entries for the sandbox user, `root` and `nobody`; see [ENVIRONMENT]
+
+    • `/etc/group`: the group database, with entries for the sandbox user's primary group, `root` and `nobody`
+
+    • `/etc/hosts`: maps `localhost` and the sandbox's host name to the loopback addresses
+
+    • `/etc/machine-id`: a new, random machine ID
 
     Each file may be generated only once, across all manifests and the command line.  The file must not
     already exist when the operation is applied (e.g. from a bind-mount of the host's
@@ -205,9 +202,9 @@ Other keywords specify additional options on the operation:
     have to be followed regardless of this flag.
 
     For example, if the host has `/bin` as a symbolic link pointing to `/usr/bin`, then
-    `ro,symlink /bin` has the same effect as `symlink /usr/bin /bin`, re-creating the
-    symbolic link inside the sandbox.  On the other hand, `ro /bin` would bind-mount
-    `/usr/bin` from the host, as `/bin` in the sandbox.
+    the manifest entry `ro,symlink /bin` has the same effect as `symlink /usr/bin /bin`, 
+    re-creating the symbolic link inside the sandbox.  On the other hand, a manifest entry
+    of `ro /bin` would bind-mount `/usr/bin` from the host, as `/bin` in the sandbox.
 
   * `children`:
     Only applicable to `ro`, `rw`, and `dev`.  When `children` is specified, SRC must refer
@@ -220,27 +217,30 @@ Other keywords specify additional options on the operation:
     modifying that same directory on the host.
 
     For example, if you have a directory `my-etc/` containing files such as `host.conf`, 
-    `bashrc`, you can stage them in the sandbox's `/etc` directory as follows: 
-    `ro,children,symlink my-etc /etc`.
+    `bashrc`, you can stage them in the sandbox's `/etc` directory with this manifest
+    entry: `ro,children,symlink my-etc /etc`.
+
+    The `symlink` flag, if present at the same time, applies to the *children*, not
+    the parent directory.
 
   * `override`:
     Only applicable to `ro`, `rw`, `dev`, and `tmpfs`.  Allows mounting at DEST when an
     earlier operation, in any manifest or on the command line, has already mounted
-    something there.  Without this flag, that is reported as an error, since it is
-    usually a mistake in writing the manifests.
+    something there.  Without this flag, that is reported as an error, since it usually
+    indicates a mistake in authoring the manifests.
 
-    The new mount is put over the earlier one, which remains hidden beneath it.  Anything
-    mounted inside DEST in the meantime is hidden too.  The check identifies the mount at
-    DEST, rather than comparing paths, so it applies however DEST is written, e.g. through
-    a symbolic link.
+    The new mount is put over any earlier one; the earlier one remains hidden beneath.  
+    Anything mounted inside DEST in the meantime gets hidden too.  The check identifies the 
+    mount at DEST, rather than comparing paths, so it applies however DEST is written, 
+    e.g. through a symbolic link.
 
     Only mounts made by operations count.  Mounts that agent-box makes by itself, such as
     the tmpfs for `TMPDIR`, and mounts brought along from the host inside a bind-mounted
-    directory, may be mounted over without this flag.  It is also accepted when nothing
-    is mounted at DEST.
+    directory, may be mounted over without this flag.  This flag is also accepted when 
+    nothing has been mounted at DEST so far.
 
-    For example, a base manifest might have `ro %h/project`, and a manifest for a
-    role that edits the project, given after it, `rw,override %h/project`.
+    For example, a base manifest might have `ro %h/project`, and a manifest appearing
+    afterwards, for a role that edits the project, might add `rw,override %h/project`.
 
   * `size=`SIZE:
     Only applies to the `tmpfs` operation.  Specifies the size of the tmpfs filesystem.
@@ -281,9 +281,9 @@ specified by a prefix of `%`.
 The following parameters are available:
 
   * `%h`:
-    the HOME directory in the sandbox
+    the `HOME` directory in the sandbox
   * `%T`:
-    the TMPDIR directory in the sandbox, or `/tmp` is `TMPDIR` is unset
+    the `TMPDIR` directory in the sandbox, or `/tmp` is `TMPDIR` is unset
   * `%U`:
     the target Unix user ID (UID) in the sandbox
   * `%u`:
@@ -306,6 +306,8 @@ The following environment variables, if set or passed through, have special mean
     has not been specified, and the path of the current working directory of the host
     does not exist in the sandbox.
 
+    `HOME` must always be specified as an absolute path.
+
   * `LOGNAME`:
     The Unix name of the sandbox user.  This name will appear in the user database,
     `/etc/passwd`, if it is generated.
@@ -320,7 +322,7 @@ The following environment variables, if set or passed through, have special mean
     or stderr is a terminal or PTY, and *none* of the 2 variables have been exported
     through the `--env` or related options.
 
-    To suppress this behavior, pass `--no-term-env` to agent-box.
+    To suppress this behavior, set the `--no-term-env` option.
 
   * `TMPDIR`:
     Sets the global temporary directory.  Agent-box creates a temporary directory at
@@ -330,20 +332,20 @@ If `HOME`, `LOGNAME` or `SHELL` is not set for the sandbox, agent-box takes the
 value from the host's user database, and failing that, from its own environment.
 
 When a manifest asks to generate `/etc/passwd` and `/etc/group`, these values, and the
-name of the user's primary group (from the host), are written into them as they are.  Agent-box does not restrict them
-to any character set or length: user names with spaces, `@`, or non-ASCII letters,
-such as those from Active Directory, work as well as any other.  The only exceptions
-are `:` and newlines, which these files use as delimiters and cannot represent; agent-box
-refuses to start if any of the values in a file to be generated contains them.  Without
-`generate`, the values are passed through without any restriction.
-`HOME` must always be an absolute path.
+name of the user's primary group (from the host), are written into them without further
+intepretation.  Agent-box does not restrict them to any character set or length: 
+user names with spaces, `@`, or non-ASCII letters, such as those from Active Directory, 
+work as well as any other.  The only exceptions are `:` and newlines, which these files 
+use as delimiters and cannot represent; agent-box refuses to start if any of the values 
+in a file to be generated contains them.  Without `generate`, the values are passed 
+through without any restriction. 
 
 ## DIFFERENCES FROM BUBBLEWRAP
 
 [Bubblewrap](https://github.com/containers/bubblewrap), which provides the `bwrap`
 command, is the more well-known utility for sandboxing.
 
-This list is not exhaustive.
+A non-exhaustive list of differences between agent-box and Bubblewrap follows.
 
   * The biggest difference between agent-box and `bwrap` is that all filesystem /
     mount operations in `bwrap` are specified by individual command-line arguments,
@@ -360,18 +362,19 @@ This list is not exhaustive.
     want to be notified of its termination can just wait on agent-box's PID (or PID-FD), 
     without having to know the PID of the sandboxed process.  So agent-box does not 
     need `bwrap`'s options to report the PID or status of the sandboxed process; those 
-    facilities are particular hard to use from shell scripts.
+    facilities are particularly hard to use from shell scripts.
 
-    On the other hand, agent-box does not report when the child process it supervises
-    has started, and its PID.  Arguably that pattern of usage is broken: if the caller 
-    depends on some start-up work done, or some resource made available, by the child 
-    process, e.g. a listening socket, that obviously will not be guaranteed just on 
-    waiting for the child's PID to become available.  In general, child process needs 
-    to use some other notification mechanism, whether it be writing to a file shared 
-    with the host, or through systemd's `sd_notify(3)`.
+    On the other hand, agent-box does not report the event that the child process 
+    starts, and its PID becomes known.  Arguably, that information has no reliable 
+    use: if the caller depends on some start-up work done, or some resource made 
+    available, by the child process, e.g. a listening socket, that obviously will 
+    not be guaranteed just when the child process has been started by the kernel.  In 
+    general, the child process needs to notify its clients by some other means, 
+    whether it be writing to a file shared with the host, or through systemd's 
+    `sd_notify(3)`.
 
   * Agent-box does not pass on environment variables unless explicitly requested,
-    behaving equivalently to `bwrap`'s `--clearenv` option.
+    as if `--clearenv` is always passed to `bwrap`.
 
   * The root directory `/` in the sandbox is always set up as a tmpfs filesystem.
     `bwrap` allows bind-mounting something from the host onto `/`.  
@@ -389,7 +392,7 @@ This list is not exhaustive.
     and also `--mqueue` for POSIX message queues (`/dev/mqueue`).
 
   * Agent-box always mounts `/proc`, for the same reason as it populates `/dev`.
-    With `bwrap`, you must tell it do the same with the `--proc` option.
+    With `bwrap`, you must tell it do so with the `--proc` option.
 
   * Agent-box does most filesystem/mount manipulation using Linux system calls
     that take file descriptors for the source/target, rather than path strings.
