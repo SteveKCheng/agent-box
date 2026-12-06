@@ -423,6 +423,22 @@ proc realId(id: uint32, mapFile: string): uint32 =
     return uint32(parseUInt(fields[1]))
   id
 
+proc readProcFile(path: string, bufSize = 128): string =
+  let fd = check(posix.open(path.cstring, O_RDONLY), "open", path=path)
+  defer: discard posix.close(fd)
+  var buffer = newString(bufSize)
+  var pos = 0
+  while true:
+    if pos >= bufSize:
+      raiseProgramError(ExitCode.unspecifiedError, "the file " & path & " is unexpectedly large")
+    let count = posix.read(fd, buffer.beginStore(buffer.len, start=pos), buffer.len - pos)
+    buffer.endStore()
+    if count < 0: raiseSandboxError("read", path=path)
+    if count == 0:
+      buffer.setLen(pos)
+      return buffer
+    pos += count
+
 proc checkUserDbFields(schema: GenerationSchema, fields: openArray[(string, string)]) =
   ## The file formats of /etc/passwd and /etc/group have no escaping: fields are
   ## separated by ':', and entries by newlines.  Anything else goes, as with
@@ -461,7 +477,9 @@ proc generatePasswd(targetUid: Uid, targetGid: Gid, userInfo: UnixUserInfo): str
              userDescription & ":" & userInfo.home & ":" & userInfo.shell & "\n")
 
   # Add the entry for a foreign user from a filesystem bind-mount.
-  result.add("nobody:x:65534:65534:Unmapped User:/:/sbin/nologin\n")
+  if userInfo.userName != "nobody":
+    let overflowUid = readProcFile("/proc/sys/kernel/overflowuid").strip()
+    result.add("nobody:x:" & overflowUid & ":" & overflowUid & ":Unmapped User:/:/sbin/nologin\n")
 
 proc generateGroup(targetUid: Uid, targetGid: Gid, userInfo: UnixUserInfo): string =
   ## Contents of /etc/group for the target GID for the sandbox.
@@ -475,7 +493,10 @@ proc generateGroup(targetUid: Uid, targetGid: Gid, userInfo: UnixUserInfo): stri
   if targetUid != 0 and userInfo.groupName != "root":
     result.add("root:x:0:\n")
   result.add(userInfo.groupName & ":x:" & $targetGid & ":\n")
-  result.add("nobody:x:65534:\n")
+
+  if userInfo.groupName != "nobody":
+    let overflowGid = readProcFile("/proc/sys/kernel/overflowgid").strip()
+    result.add("nobody:x:" & overflowGid & ":\n")
 
 proc buildConfig(progName: string, o: Options): Config =
   var c: Config
