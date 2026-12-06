@@ -250,15 +250,14 @@ Other keywords specify additional options on the operation:
     something there.  Without this flag, that is reported as an error, since it usually
     indicates a mistake in authoring the manifests.
 
-    The new mount is put over any earlier one; the earlier one remains hidden beneath.  
-    Anything mounted inside DEST in the meantime gets hidden too.  The check identifies the 
-    mount at DEST, rather than comparing paths, so it applies however DEST is written, 
-    e.g. through a symbolic link.
+    The new mount is put over any earlier one; the earlier one remains hidden beneath.
+    Anything mounted inside DEST in the meantime gets hidden too.
 
-    Only mounts made by operations count.  Mounts that agent-box makes by itself, such as
-    the tmpfs for `TMPDIR`, and mounts brought along from the host inside a bind-mounted
-    directory, may be mounted over without this flag.  This flag is also accepted when 
-    nothing has been mounted at DEST so far.
+    The error for mounting over something existing (when `override` is not specified)
+    only occurs when the destination specified by DEST is the same, after resolving 
+    symbolic links.  Mounts brought along from the host inside a bind-mounted directory,
+    i.e. recursive mounts, may be mounted over without the `override` flag.  The flag 
+    is also accepted with no error when nothing has been mounted at DEST so far.
 
     For example, a base manifest might have `ro %h/project`, and a manifest appearing
     afterwards, for a role that edits the project, might add `rw,override %h/project`.
