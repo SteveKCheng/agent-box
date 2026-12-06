@@ -128,7 +128,7 @@ type
   ## Keywords in the manifest that are either present or not present, 
   ## and do not take values
   FlagName = enum 
-    dev, ro, rw, tmpfs, dir, symlink, children, `try`, override, generate
+    dev, ro, rw, tmpfs, dir, symlink, children, `try`, override, generate, exec
 
   ## Keywords in the manifest that take an argument
   SettingName = enum 
@@ -254,6 +254,13 @@ proc parseManifestEntry(baseDir: string, opField: string, fields: seq[string]): 
         reportError(fmt"cannot generate '{fields[0]}'; supported files: " &
                     GenerationSchema.toSeq.mapIt($it).join(", "))
       Op(kind: opGenerate, dest: $schema, schema: schema)
+    elif consumeFlag(FlagName.exec):
+      # All the fields are the argument vector, taken literally: the program
+      # runs in the sandbox, so its path is not resolved against baseDir
+      if fields.len < 1 or not fields[0].startsWith('/'):
+        reportError("exec requires the absolute path of the program to execute")
+      for i in 0 ..< fields.len: consumedFields[i] = true
+      Op(kind: opExec, dest: fields[0], argv: fields)
     elif consumeFlag(FlagName.symlink): 
       if fields.len < 2 or fields[0] == "": 
         reportError("symlink target and destination must be specified and non-empty")
@@ -304,7 +311,7 @@ proc parseManifest*(manifestPath: string, subst: ParamSubst, onError: ManifestEr
       let opField = fields[0]
       fields.delete(0..0)
       var op = parseManifestEntry(baseDir, opField, fields)
-      if op.kind == opGenerate: op.sourceLine = row
+      op.sourceLine = row
       items.add(op)
 
     except ParseError as e:

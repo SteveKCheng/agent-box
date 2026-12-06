@@ -78,9 +78,17 @@ const GitVersion {.strdefine.} = "(unknown version)"
 ## 
 ## Some members are duplicated from [Config], and get their values copied.
 ## The internal configuration is semantically separate from the front-end options.
-type Config = object
+type
+  ## A program to run in the sandbox, as root of ns1, before it is locked
+  ## (`exec` in a manifest; see runSetupCommands)
+  SetupCommand = object
+    argv: seq[string]
+    location: string              # where it was specified, for messages
+
+  Config = object
     progName: string
     ops: seq[Op]
+    setupCommands: seq[SetupCommand]
     env: seq[EnvSetting]
     finalDir: string              # working directory for sandboxed program
     command: seq[string]          # arguments vector to program to exec
@@ -371,7 +379,7 @@ proc parseCommandLine(progName: string, args: seq[string]): Options =
       proc onError(_: int, _: int, msg: string) = reportError(msg, v)
       if tryParseCommandLineMountOp(arg, v, op, onError):
         # Position of the argument, as reportCommandLineError numbers them
-        if op.kind == opGenerate: op.sourceLine = i
+        op.sourceLine = i
         result.ops.add(op)
 
     of "-h", "--host-name": result.hostName = value()
@@ -565,8 +573,12 @@ proc buildConfig(progName: string, o: Options): Config =
 
     let items = parseManifest(manifestPath, paramSubst, onError)
     for op in items:
+      let location = manifestPath & "(" & $op.sourceLine & ")"
+      if op.kind == opExec:
+        c.setupCommands.add SetupCommand(argv: op.argv, location: location)
+        continue
       if op.kind == opGenerate:
-        let msg = checkGenerate(op, manifestPath & "(" & $op.sourceLine & ")")
+        let msg = checkGenerate(op, location)
         if msg != "":
           onError(op.sourceLine, 0, msg)
           continue
@@ -679,7 +691,14 @@ proc bringUpLoopback() =
   ifr.flags = ifr.flags or IFF_UP
   check(linux.ioctl(s, SIOCSIFFLAGS, addr ifr), "ioctl", "SIOCSIFFLAGS lo")
 
-proc setUpSandbox(c: var Config) =
+proc setUpSandbox(c: var Config): string =
+  ## Set up the sandbox, as root of ns1, up to switching to its new root.
+  ## Returns the directory that the program is to start in (see enterSandbox),
+  ## which must be found out before the host's filesystem goes away.
+  ##
+  ## Afterwards, the set-up programs run (runSetupCommands), and then
+  ## enterSandbox finishes.
+
   # In ns1, become root
   try:
     mapIds(0, c.outerUid, 0, c.outerGid)
@@ -712,6 +731,7 @@ proc setUpSandbox(c: var Config) =
   # new root is attached to a temporary directory in TMPDIR (or /tmp) instead, in
   # this process's mount namespace only, and the directory is removed afterwards.
   let origCwd = if c.finalDir != "": c.finalDir else: getCurrentDir()
+  result = origCwd
   let newRoot = createFs("tmpfs", MOUNT_ATTR_NOSUID or MOUNT_ATTR_NODEV, "mode=0755", "/")
   defer: discard posix.close(newRoot)
 
@@ -777,6 +797,14 @@ proc setUpSandbox(c: var Config) =
           "removing temporary directory for staging the new root",
           path=stagingParent & "/" & stagingName)
 
+  # No typing into the user's terminal (see process.nim).  Done here, rather
+  # than in enterSandbox, so that it covers the set-up programs too.
+  blockTerminalInjection()
+
+proc enterSandbox(c: Config, origCwd: string) =
+  ## Lock the sandbox set up by setUpSandbox, and enter it as the target user,
+  ## ready to start the program in `origCwd`.
+
   # Lock the new root filesystem to read-only
   check(mount(nil, "/", nil, MS_REMOUNT or MS_BIND or MS_RDONLY or MS_NOSUID or MS_NODEV,
               nil), "mount", "re-mounting as read-only", path="/")
@@ -784,9 +812,6 @@ proc setUpSandbox(c: var Config) =
   # ns2: the target user, with all mounts locked (see the top of this file)
   check(unshare(CLONE_NEWUSER or CLONE_NEWNS), "unshare", "ns2")
   mapIds(c.targetUid, 0, c.targetGid, 0)
-
-  # No typing into the user's terminal (see process.nim)
-  blockTerminalInjection()
 
   discard clearenv()
   var home = ""
@@ -806,6 +831,96 @@ proc setUpSandbox(c: var Config) =
         raiseSandboxError("chdir", "changing current directory to start sandbox", home)
       raiseProgramError(ExitCode.invalidHome, "HOME directory does not exist in the sandbox")
 
+# ------------------------------------------------------------- Set-up programs
+
+proc runSetupCommand(c: Config, cmd: SetupCommand, signalsBlocked: bool,
+                     waitSet: var Sigset, origMask: Sigset) =
+  ## Run one set-up program, and wait for it to exit.  Fail if it does not
+  ## exit successfully.
+  ##
+  ## It runs as root of ns1, so it can still change anything about the
+  ## sandbox: the mounts are not locked yet, and the root is still writable.
+  ## Hence nothing it starts may outlive it, or the sandboxed program, whose
+  ## UID is the same as far as the kernel is concerned, could take over such
+  ## a process.  So it runs as PID 1 of a new PID namespace: when it exits,
+  ## the kernel kills everything left in that namespace, and no process can
+  ## leave a PID namespace.  (Process groups and sessions can be left.)
+  ##
+  ## It also runs in a new session, without a controlling terminal, with
+  ## standard input from /dev/null, in "/", with the sandbox's environment.
+  ## Standard output and error are left alone, for its messages.
+  ##
+  ## If `signalsBlocked`, signals that we would forward (see process.nim)
+  ## wait in `waitSet`; one arriving means the user wants to stop, so the
+  ## set-up program is killed, and setting up fails.
+
+  # The child finds out whether we died before its PDEATHSIG was set
+  # by reading from this pipe: EOF means we're gone.  (As in main.)
+  var alivePipe: array[2, cint]
+  check(pipe2(alivePipe, O_CLOEXEC or O_NONBLOCK), "pipe2")
+
+  let envStrings = c.env.mapIt(it[0] & "=" & it[1])
+  let pid = Pid(syscall(SYS_clone, clong(CLONE_NEWPID or SIGCHLD), nil, nil, nil, nil))
+  if pid < 0:
+    raiseSandboxError("clone", "starting set-up program " & cmd.location, path=cmd.argv[0])
+
+  if pid == 0:
+    try:
+      discard prctl(PR_SET_PDEATHSIG, SIGKILL)
+      discard posix.close(alivePipe[1])
+      var b: char
+      if posix.read(alivePipe[0], addr b, 1) == 0: exitnow(1)
+      discard posix.close(alivePipe[0])
+      check(setsid(), "setsid")
+      let null = check(posix.open("/dev/null", O_RDONLY or O_CLOEXEC), "open", path="/dev/null")
+      check(dup2(null, 0), "dup2", path="/dev/null")
+      check(chdir("/"), "chdir", path="/")
+      var mask = origMask
+      var unused: Sigset
+      check(sigprocmask(SIG_SETMASK, mask, unused), "sigprocmask")
+      let argv = allocCStringArray(cmd.argv)
+      let envp = allocCStringArray(envStrings)
+      discard execve(argv[0], argv, envp)
+      raiseSandboxError("execve", "set-up program " & cmd.location, path=cmd.argv[0])
+    except CatchableError as e:
+      exitOnCatchableError(c.progName, e)
+
+  discard posix.close(alivePipe[0])
+  defer: discard posix.close(alivePipe[1])
+
+  var status: cint
+  var interruptedBy: cint = 0
+  if signalsBlocked:
+    while true:
+      let r = waitpid(pid, status, WNOHANG)
+      if r == pid: break
+      if r < 0 and errno != EINTR: raiseSandboxError("waitpid")
+      var info: SigInfo
+      let sig = sigwaitinfo(waitSet, info)
+      if sig < 0:
+        if errno == EINTR: continue
+        raiseSandboxError("sigwaitinfo")
+      if sig != SIGCHLD and interruptedBy == 0:
+        # PID 1 of its namespace: only SIGKILL is sure to reach it from here
+        interruptedBy = sig
+        discard kill(pid, SIGKILL)
+  else:
+    while waitpid(pid, status, 0) < 0:
+      if errno != EINTR: raiseSandboxError("waitpid")
+
+  let what = "set-up program " & cmd.location & " " & cmd.argv[0]
+  if interruptedBy != 0:
+    raiseProgramError(ExitCode.setupError, what & ": killed after receiving signal " & $interruptedBy)
+  if WIFSIGNALED(status):
+    raiseProgramError(ExitCode.setupError, what & ": terminated by signal " & $WTERMSIG(status))
+  if WEXITSTATUS(status) != 0:
+    raiseProgramError(ExitCode.setupError, what & ": exited with status " & $WEXITSTATUS(status))
+
+proc runSetupCommands(c: Config, signalsBlocked: bool, waitSet: var Sigset, origMask: Sigset) =
+  ## Run the set-up programs one after another, in the order given.
+  for cmd in c.setupCommands:
+    runSetupCommand(c, cmd, signalsBlocked, waitSet, origMask)
+
 # ------------------------------------------------------------- Main
 
 proc main(progName: string, args: seq[string]) =
@@ -823,6 +938,7 @@ proc main(progName: string, args: seq[string]) =
   if o.dryRun:
     echo "host name: ", c.hostName, ", uid/gid: ", c.targetUid, "/", c.targetGid
     for op in c.ops: echo op
+    for cmd in c.setupCommands: echo "exec ", cmd.argv, " (", cmd.location, ")"
     for (n, v) in c.env: echo "env ", n, "=", v
     for name in c.pidEnv: echo "env ", name, "=<PID of the program>"
     echo "exec: ", c.command, (if c.useInit: ", under our init" else: "")
@@ -846,7 +962,9 @@ proc main(progName: string, args: seq[string]) =
     # signals, Ctrl-C, and wait() go straight to the init or the program.
     try:
       if unshare(cint(flags)) < 0: raiseSandboxError("unshare", namespaceFailureNote(flags))
-      setUpSandbox(c)
+      let origCwd = setUpSandbox(c)
+      runSetupCommands(c, c.useInit, waitSet, origMask)
+      enterSandbox(c, origCwd)
       if c.useInit: runInit(c.command, c.pidEnv, c.stopTimeout, waitSet, origMask)
       execCommand(c.command, c.pidEnv)
     except CatchableError as e:
@@ -869,7 +987,9 @@ proc main(progName: string, args: seq[string]) =
       var b: char
       if posix.read(deathPipe[0], addr b, 1) == 0: exitnow(1)
       discard posix.close(deathPipe[0])
-      setUpSandbox(c)
+      let origCwd = setUpSandbox(c)
+      runSetupCommands(c, true, waitSet, origMask)
+      enterSandbox(c, origCwd)
       if c.useInit: runInit(c.command, c.pidEnv, c.stopTimeout, waitSet, origMask)
       var unused: Sigset
       check(sigprocmask(SIG_SETMASK, origMask, unused), "sigprocmask")

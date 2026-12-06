@@ -12,6 +12,7 @@ type
   OpKind* = enum
     opBind, opDir, opTmpfs, opSymlink, opFile, opProc, opDevpts, opMqueue,
     opGenerate   ## pseudo-operation, resolved into opFile before applying
+    opExec       ## pseudo-operation, taken out to run as a set-up program
 
   ## The files that agent-box knows how to generate, with the manifest
   ## (`generate PATH`) naming them by their conventional paths.
@@ -46,6 +47,10 @@ type
     ## can be mounted over without `override`.
     implicit*: bool
 
+    ## For error messages: the line in the manifest, or the position of
+    ## the argument on the command line; 0 if unknown
+    sourceLine*: int
+
     case kind*: OpKind
     of opBind:
       src*: string
@@ -62,9 +67,8 @@ type
       fileMode*: UnixPerm
     of opGenerate:
       schema*: GenerationSchema
-      ## For error messages: the line in the manifest, or the position of
-      ## the argument on the command line; 0 if unknown
-      sourceLine*: int
+    of opExec:
+      argv*: seq[string]  ## argv[0] is the absolute path of the program
     of opProc, opDevpts, opMqueue:
       discard
 
@@ -90,6 +94,7 @@ proc `$`*(op: Op): string =
   of opDevpts: "devpts " & op.dest
   of opMqueue: "mqueue " & op.dest
   of opGenerate: "generate " & $op.schema
+  of opExec: "exec " & $op.argv
   if op.override: result.add(" override")
 
 # ------------------------------------------------------------- Own mounts
@@ -423,8 +428,8 @@ proc applyOp*(op: Op, rootFd: cint, ownMounts: var HashSet[MountId]) =
   of opDevpts:
     op.mountFs(rootFd, ownMounts, "devpts", MOUNT_ATTR_NOSUID or MOUNT_ATTR_NOEXEC, "newinstance,ptmxmode=0666,mode=620")
 
-  of opGenerate:
-    raiseAssert "pseudo-operation 'generate' must be resolved before applying: " & op.dest
+  of opGenerate, opExec:
+    raiseAssert "pseudo-operation must be taken out before applying: " & $op
 
   of opMqueue:
     # Skipped if the kernel is built without POSIX message queues

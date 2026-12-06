@@ -182,6 +182,30 @@ an operation, listed with what arguments they take in the other fields:
     Each file may be generated only once, across all manifests and the command line.  The file must not
     already exist when the operation is applied (e.g. from a bind-mount of the host's
     `/etc`); agent-box does not overwrite it.
+  * `exec` PROGRAM [ARGS...]:
+    Run a set-up program in the sandbox, after all the other operations, and before
+    the sandbox is locked and the program to sandbox starts.  PROGRAM must be an
+    absolute path in the sandbox; it and ARGS, which are taken literally (not as
+    paths), make up its argument vector.  The set-up programs run one after another,
+    in the order of their `exec` entries, across all manifests.
+
+    A set-up program runs as root (UID 0), with full authority over the sandbox:
+    the root directory is still writable, and the mounts are not yet locked, so
+    it could, e.g., re-mount a read-only bind-mount as read/write.  Specify only
+    programs that you trust, and be wary of them reading files that the sandboxed
+    program could have written.  It is meant for preparing the sandbox, e.g. with
+    `ldconfig` to regenerate `/etc/ld.so.cache`.
+
+    It runs in `/`, with the sandbox's environment, with standard input from
+    `/dev/null`, and in a session of its own without a controlling terminal.  Its
+    standard output and error are those of agent-box.  It runs as the first process
+    of a PID namespace of its own, so that when it exits, any processes it started
+    and left behind are killed.
+
+    If a set-up program fails (exits with a non-zero status, or is killed by a
+    signal), agent-box stops with exit status 7, without running the remaining
+    set-up programs nor the program to sandbox.  So does a signal, such as
+    `SIGTERM`, that agent-box receives while a set-up program runs.
 
 Other keywords specify additional options on the operation:
 

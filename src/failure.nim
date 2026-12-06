@@ -83,6 +83,7 @@ type ExitCode* = enum
   invalidHome = 4,            ## Home directory is invalid
   invalidTmpDir = 5,          ## Temporary directory is invalid
   invalidUserDb = 6,          ## User information cannot be written to /etc/passwd, /etc/group
+  setupError = 7,             ## A set-up program (`exec` in a manifest) failed
   unspecifiedError = 10       ## Some error that has not been categorized
 
 ## Generic error to quit the agent-box program after other errors have been
