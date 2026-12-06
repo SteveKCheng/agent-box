@@ -10,7 +10,16 @@ import ./linux
 
 type
   OpKind* = enum
-    opBind, opDir, opTmpfs, opSymlink, opFile, opProc, opDevpts, opMqueue
+    opBind, opDir, opTmpfs, opSymlink, opFile, opProc, opDevpts, opMqueue,
+    opGenerate   ## pseudo-operation, resolved into opFile before applying
+
+  ## The files that agent-box knows how to generate, with the manifest
+  ## (`generate PATH`) naming them by their conventional paths.
+  GenerationSchema* = enum
+    genPasswd = "/etc/passwd"
+    genGroup = "/etc/group"
+    genHosts = "/etc/hosts"
+    genMachineId = "/etc/machine-id"
 
   UnixPerm* = distinct uint16
 
@@ -51,6 +60,9 @@ type
     of opFile:
       content*: string
       fileMode*: UnixPerm
+    of opGenerate:
+      schema*: GenerationSchema
+      sourceLine*: int  ## line in the manifest, for error messages; 0 if unknown
     of opProc, opDevpts, opMqueue:
       discard
 
@@ -76,6 +88,7 @@ proc `$`*(op: Op): string =
   of opProc: "proc " & op.dest
   of opDevpts: "devpts " & op.dest
   of opMqueue: "mqueue " & op.dest
+  of opGenerate: "generate " & $op.schema
   if op.override: result.add(" override")
 
 # ------------------------------------------------------------- Own mounts
@@ -392,10 +405,12 @@ proc applyOp*(op: Op, rootFd: cint, ownMounts: var HashSet[MountId]) =
 
   of opFile:
     discard posix.close(ensureParentDirAt(rootFd, op.dest).dirFd)
-    # Opened by the whole path, so that a symlink in the last step (which is followed,
-    # as with open(2)) is resolved within rootFd
+    # Opened by the whole path, so that it is resolved within rootFd.  O_EXCL: the file
+    # must not exist yet (not even as a symlink), so that nothing that an earlier
+    # operation put there, e.g. a file in a read/write bind from the host, gets
+    # overwritten.
     let mode = Mode(op.fileMode.uint16)
-    let fd = check(openInRoot(rootFd, op.dest, O_WRONLY or O_CREAT or O_TRUNC or O_CLOEXEC, mode),
+    let fd = check(openInRoot(rootFd, op.dest, O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC, mode),
                    "openat", "creating file", path=op.dest)
     defer: discard posix.close(fd)
     writeAll(fd, op.content, op.dest)
@@ -406,6 +421,9 @@ proc applyOp*(op: Op, rootFd: cint, ownMounts: var HashSet[MountId]) =
 
   of opDevpts:
     op.mountFs(rootFd, ownMounts, "devpts", MOUNT_ATTR_NOSUID or MOUNT_ATTR_NOEXEC, "newinstance,ptmxmode=0666,mode=620")
+
+  of opGenerate:
+    raiseAssert "pseudo-operation 'generate' must be resolved before applying: " & op.dest
 
   of opMqueue:
     # Skipped if the kernel is built without POSIX message queues

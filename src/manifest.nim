@@ -128,7 +128,7 @@ type
   ## Keywords in the manifest that are either present or not present, 
   ## and do not take values
   FlagName = enum 
-    dev, ro, rw, tmpfs, dir, symlink, children, `try`, override
+    dev, ro, rw, tmpfs, dir, symlink, children, `try`, override, generate
 
   ## Keywords in the manifest that take an argument
   SettingName = enum 
@@ -243,6 +243,17 @@ proc parseManifestEntry(baseDir: string, opField: string, fields: seq[string]): 
     elif consumeFlag(FlagName.dir): 
       Op(kind: opDir, dest: consumeSrc(),
          dirPerm: consumeSetting(SettingName.perm, UnixPermDefaultDir, parseUnixPerm))
+    elif consumeFlag(FlagName.generate):
+      # The path is a key into a fixed menu, not a path to resolve:
+      # it is matched literally, and not made absolute against baseDir.
+      if fields.len < 1 or fields[0] == "":
+        reportError("generate requires the path of the file to generate")
+      consumedFields[0] = true
+      var schema: GenerationSchema
+      if not tryParseEnum(fields[0], schema):
+        reportError(fmt"cannot generate '{fields[0]}'; supported files: " &
+                    GenerationSchema.toSeq.mapIt($it).join(", "))
+      Op(kind: opGenerate, dest: $schema, schema: schema)
     elif consumeFlag(FlagName.symlink): 
       if fields.len < 2 or fields[0] == "": 
         reportError("symlink target and destination must be specified and non-empty")
@@ -292,7 +303,9 @@ proc parseManifest*(manifestPath: string, subst: ParamSubst, onError: ManifestEr
       if fields.len == 0: continue
       let opField = fields[0]
       fields.delete(0..0)
-      items.add(parseManifestEntry(baseDir, opField, fields))
+      var op = parseManifestEntry(baseDir, opField, fields)
+      if op.kind == opGenerate: op.sourceLine = row
+      items.add(op)
 
     except ParseError as e:
       onError(row, e.column, e.msg)

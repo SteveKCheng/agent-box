@@ -93,9 +93,6 @@ type Config = object
     stopTimeout: float            # init: seconds to wait for leftover processes
     pidEnv: seq[string]           # variables to set to the command's PID
 
-proc file(self: var seq[Op], dest, content: string, mode = UnixPermDefaultFile) =
-  self.add Op(kind: opFile, dest: dest, content: content, fileMode: mode, ignoreIfDestExists: true)
-
 proc addBasicDev(self: var seq[Op]): bool =
   ## Add mount/filesystem operations to create a minimal /dev that is 
   ## required to run basic programs in Linux.
@@ -250,9 +247,6 @@ Usage: agent-box [OPTIONS] [--] [program args...]
       --chdir PATH           Change to the directory PATH before starting program
   -h, --host-name NAME       Set the host name in the sandbox.
   -N, --share-net            Share the network with the host, or outer sandbox.
-      --no-user-db           Do not generate /etc/passwd, /etc/group.
-      --no-host-db           Do not generate /etc/hosts.
-      --no-machine-id        Do not generate /etc/machine-id.
       --no-init              Run the program itself as PID 1
       --stop-timeout SECONDS When the program exits, how long to wait for
                              other processes in the sandbox to exit after
@@ -274,7 +268,7 @@ the init itself.
 type Options = object
   hostName: string
   root, shareNet, dryRun, noInit, noPidNs: bool
-  noTermEnv, noTmp, noUserDb, noHostDb, noMachineId: bool
+  noTermEnv, noTmp: bool
   envFiles, manifests: seq[string]
   envSettings: seq[EnvSetting]
   finalDir: string
@@ -379,9 +373,6 @@ proc parseCommandLine(progName: string, args: seq[string]): Options =
 
     of "-h", "--host-name": result.hostName = value()
     of "-N", "--share-net": result.shareNet = true
-    of "--no-user-db": result.noUserDb = true
-    of "--no-host-db": result.noHostDb = true
-    of "--no-machine-id": result.noMachineId = true
     of "--stop-timeout":
       let v = value()
       if not hasConsumedValue: break
@@ -421,52 +412,59 @@ proc realId(id: uint32, mapFile: string): uint32 =
     return uint32(parseUInt(fields[1]))
   id
 
-proc generateUserDatabase(ops: var seq[Op], targetUid: Uid, targetGid: Gid, userInfo: UnixUserInfo) =
-  ## Generate /etc/passwd, /etc/group for the target UID/GID for the sandbox.
-  ## 
-  ## The name of the Unix user/group is obtained from userInfo.
-
-  assert userInfo.home.len != 0
-  assert userInfo.shell.len != 0
-  assert userInfo.userName.len != 0
-  assert userInfo.groupName.len != 0
-
-  # The file formats have no escaping: fields are separated by ':', and
-  # entries by newlines.  Anything else goes, as with names from NSS.
+proc checkUserDbFields(schema: GenerationSchema, fields: openArray[(string, string)]) =
+  ## The file formats of /etc/passwd and /etc/group have no escaping: fields are
+  ## separated by ':', and entries by newlines.  Anything else goes, as with
+  ## names from NSS.  Fail, naming all the offending fields at once, if any
+  ## of the (description, value) pairs cannot be represented.
   var bad: seq[string]
-  for (what, value) in [("user name (LOGNAME)", userInfo.userName),
-                        ("home directory (HOME)", userInfo.home),
-                        ("shell (SHELL)", userInfo.shell),
-                        ("group name", userInfo.groupName)]:
+  for (what, value) in fields:
     if ':' in value or '\n' in value: bad.add(what)
   if bad.len > 0:
     raiseProgramError(ExitCode.invalidUserDb,
-      bad.join(", ") & ": contains ':' or a newline, which /etc/passwd and /etc/group " &
-      "cannot represent; use --no-user-db to not generate them")
+      bad.join(", ") & ": contains ':' or a newline, which " & $schema &
+      " cannot represent; remove 'generate " & $schema & "' from the manifest " &
+      "to not generate it")
 
-  var passwdContents = ""
-  var groupContents = ""
+proc generatePasswd(targetUid: Uid, targetGid: Gid, userInfo: UnixUserInfo): string =
+  ## Contents of /etc/passwd for the target UID/GID for the sandbox.
+  ## The user's name, home directory and shell are obtained from userInfo.
+  assert userInfo.home.len != 0
+  assert userInfo.shell.len != 0
+  assert userInfo.userName.len != 0
 
-  # Add entry for the root UID/GID for compatibility with applications that assume
-  # UID=0 and GID=0 are mapped to "root", even though the "root" user does not exist 
+  checkUserDbFields(genPasswd, [("user name (LOGNAME)", userInfo.userName),
+                                ("home directory (HOME)", userInfo.home),
+                                ("shell (SHELL)", userInfo.shell)])
+
+  # Add entry for the root UID for compatibility with applications that assume
+  # UID=0 is mapped to "root", even though the "root" user does not exist
   # in the final sandbox.  We omit this entry in the perverse case where a non-zero
-  # UID/GID is called called "root".
-  if targetUid != 0:
-    if userInfo.userName != "root": passwdContents = "root:x:0:0:Super User:/:/bin/sh\n"
-    if userInfo.groupName != "root": groupContents = "root:x:0:\n"
+  # UID is called "root".
+  if targetUid != 0 and userInfo.userName != "root":
+    result.add("root:x:0:0:Super User:/:/bin/sh\n")
 
   # Add the main entry for the sandbox user.
   let userDescription = if targetUid == 0: "Super User" else: "Normal User"
-  passwdContents.add(userInfo.userName & ":x:" & $targetUid & ":" & $targetGid & ":" &
-                     userDescription & ":" & userInfo.home & ":" & userInfo.shell & "\n")
-  groupContents.add(userInfo.groupName & ":x:" & $targetGid & ":\n")
+  result.add(userInfo.userName & ":x:" & $targetUid & ":" & $targetGid & ":" &
+             userDescription & ":" & userInfo.home & ":" & userInfo.shell & "\n")
 
-  # Add the entry for a foreign user/group from a filesystem bind-mount.
-  passwdContents.add("nobody:x:65534:65534:Unmapped User:/:/sbin/nologin\n")
-  groupContents.add("nobody:x:65534:\n")
+  # Add the entry for a foreign user from a filesystem bind-mount.
+  result.add("nobody:x:65534:65534:Unmapped User:/:/sbin/nologin\n")
 
-  ops.file("/etc/passwd", passwdContents)
-  ops.file("/etc/group", groupContents)
+proc generateGroup(targetUid: Uid, targetGid: Gid, userInfo: UnixUserInfo): string =
+  ## Contents of /etc/group for the target GID for the sandbox.
+  ## The group's name is obtained from userInfo.
+  assert userInfo.groupName.len != 0
+
+  checkUserDbFields(genGroup, [("group name", userInfo.groupName)])
+
+  # As in generatePasswd.  (Keyed on the UID, as before the split: under --root,
+  # the target UID and GID are both 0.)
+  if targetUid != 0 and userInfo.groupName != "root":
+    result.add("root:x:0:\n")
+  result.add(userInfo.groupName & ":x:" & $targetGid & ":\n")
+  result.add("nobody:x:65534:\n")
 
 proc buildConfig(progName: string, o: Options): Config =
   var c: Config
@@ -544,6 +542,10 @@ proc buildConfig(progName: string, o: Options): Config =
                               userId: c.targetUid,
                               tmpDir: "/" & userInfo.tmpDir.strip(chars={'/'}))
 
+  # Which files the manifests asked to generate, and where, to reject duplicates
+  var generated: array[low(GenerationSchema)..high(GenerationSchema), bool]
+  var generatedAt: array[low(GenerationSchema)..high(GenerationSchema), string]
+
   for inputFileId in low(o.manifests)..high(o.manifests):
     let manifestPath = o.manifests[inputFileId]
 
@@ -552,23 +554,34 @@ proc buildConfig(progName: string, o: Options): Config =
       reportInputFileError(progName, manifestPath, line, column, msg)
 
     let items = parseManifest(manifestPath, paramSubst, onError)
-    c.ops.add(items)
+    for op in items:
+      if op.kind == opGenerate:
+        if generated[op.schema]:
+          onError(op.sourceLine, 0, "generate " & $op.schema &
+                  " specified more than once; first at " & generatedAt[op.schema])
+          continue
+        generated[op.schema] = true
+        generatedAt[op.schema] = manifestPath & "(" & $op.sourceLine & ")"
+      c.ops.add(op)
   
   if errorCount > 0:
     raiseProgramError(ExitCode.manifestError, "stopping after above errors in inputs")
 
   c.ops.add(o.ops)
 
-  if not o.noUserDb:
-    c.ops.generateUserDatabase(c.targetUid, c.targetGid, userInfo)
-
-  if not o.noHostDb:
-    c.ops.file("/etc/hosts", "127.0.0.1   localhost " & etcHostName & "\n" &
-                             "::1         localhost " & etcHostName & "\n")
-
-  if not o.noMachineId:
-    c.ops.file("/etc/machine-id",
-               readFile("/proc/sys/kernel/random/uuid").strip.replace("-", "") & "\n")
+  # Resolve the pseudo-operation `generate` into the files' contents, in place,
+  # so that the files are created in the order that the manifests put them.
+  # This happens here, before anything is set up, so that problems (e.g. a user
+  # name that /etc/passwd cannot represent) are reported up front.
+  for op in c.ops.mitems:
+    if op.kind != opGenerate: continue
+    let content = case op.schema
+      of genPasswd: generatePasswd(c.targetUid, c.targetGid, userInfo)
+      of genGroup: generateGroup(c.targetUid, c.targetGid, userInfo)
+      of genHosts: "127.0.0.1   localhost " & etcHostName & "\n" &
+                   "::1         localhost " & etcHostName & "\n"
+      of genMachineId: readFile("/proc/sys/kernel/random/uuid").strip.replace("-", "") & "\n"
+    op = Op(kind: opFile, dest: $op.schema, content: content, fileMode: UnixPermDefaultFile)
 
   c.command = o.command
   if c.command.len == 0: c.command = @[userInfo.shell, "-l"]

@@ -1,0 +1,4 @@
+generate /etc/passwd
+generate /etc/group
+generate /etc/hosts
+generate /etc/machine-id

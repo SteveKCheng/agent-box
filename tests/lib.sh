@@ -13,7 +13,7 @@ mkdir -p "$ws" scratch
 # Usage: box [agent-box options...] -- COMMAND...
 # Runs agent-box with the workspace and the host's programs (base.paths).
 box() {
-  ../agent-box -m base.paths "$@"
+  ../agent-box -m base.paths -m generate.paths "$@"
 }
 
 _report() {   # DESCRIPTION OK? EXPECTED ACTUAL

@@ -44,21 +44,11 @@ in a manifest file.
 
 See [MANIFESTS] below for details on each operation available.
 
-The following options suppress certain files or directories that would otherwise be automatically
-generated inside the sandbox:
-
-  * `--no-user-db`:
-    Do not generate the files `/etc/passwd` and `/etc/group`.
-  * `--no-host-db`:
-    Do not generate the file `/etc/hosts`.
-  * `--no-machine-id`:
-    Do not generate the file `/etc/machine-id`.
   * `--no-tmp`:
     Do not generate a temporary directory for `TMPDIR` (defaulting to `/tmp` if `TMPDIR` is unset).
 
-If any one of the above-mentioned files or directories is already present after processing the manifests and
-filesystem/mount operations from the command-line, agent-box will not overwrite it.  So the above
-3 options are only required if you do not want the files/directories to be present at all.
+Files such as `/etc/passwd` are not generated unless a manifest asks for them, with
+the `generate` operation; see [MANIFESTS].
 
 ### Setting up the environment for the program
 
@@ -179,6 +169,22 @@ an operation, listed with what arguments they take in the other fields:
     Create a directory
   * `symlink` TARGET DEST:
     Create a symbolic link
+  * `generate` FILE:
+    Generate a file with contents appropriate for the sandbox.  FILE is not an
+    arbitrary path, but names one of the following files, which is generated at
+    that path:
+
+      * `/etc/passwd`: the user database, with entries for the sandbox user,
+        `root` and `nobody`; see [ENVIRONMENT]
+      * `/etc/group`: the group database, with entries for the sandbox user's
+        primary group, `root` and `nobody`
+      * `/etc/hosts`: maps `localhost` and the sandbox's host name to the
+        loopback addresses
+      * `/etc/machine-id`: a new, random machine ID
+
+    Each file may be generated only once, across all manifests.  The file must not
+    already exist when the operation is applied (e.g. from a bind-mount of the host's
+    `/etc`); agent-box does not overwrite it.
 
 Other keywords specify additional options on the operation:
 
@@ -291,19 +297,19 @@ The following environment variables, if set or passed through, have special mean
 
   * `HOME`:
     Sets the home directory of the sandbox user.  This directory will appear in the
-    automatically-generated user database, `/etc/passwd`.
+    user database, `/etc/passwd`, if it is generated.
 
     This directory is also the fallback for the current working directory if `--chdir`
     has not been specified, and the path of the current working directory of the host
     does not exist in the sandbox.
 
   * `LOGNAME`:
-    The Unix name of the sandbox user.  This name will appear in the automatically-generated
-    user database, `/etc/passwd`.
+    The Unix name of the sandbox user.  This name will appear in the user database,
+    `/etc/passwd`, if it is generated.
 
   * `SHELL`:
     Sets the path to the preferred shell of the sandbox user. This setting will be 
-    reflected in the automatically-generated user database, `/etc/passwd`.
+    reflected in the user database, `/etc/passwd`, if it is generated.
 
   * `TERM`, `COLORTERM`:
     These variables are automatically passed through to the sandbox when agent-box is 
@@ -320,13 +326,13 @@ The following environment variables, if set or passed through, have special mean
 If `HOME`, `LOGNAME` or `SHELL` is not set for the sandbox, agent-box takes the
 value from the host's user database, and failing that, from its own environment.
 
-These values, and the name of the user's primary group (from the host), are written
-into `/etc/passwd` and `/etc/group` as they are.  Agent-box does not restrict them
+When a manifest asks to generate `/etc/passwd` and `/etc/group`, these values, and the
+name of the user's primary group (from the host), are written into them as they are.  Agent-box does not restrict them
 to any character set or length: user names with spaces, `@`, or non-ASCII letters,
 such as those from Active Directory, work as well as any other.  The only exceptions
 are `:` and newlines, which these files use as delimiters and cannot represent; agent-box
-refuses to start if any of the values contains them.  With `--no-user-db`, these
-files are not generated, and the values are passed through without any restriction.
+refuses to start if any of the values in a file to be generated contains them.  Without
+`generate`, the values are passed through without any restriction.
 `HOME` must always be an absolute path.
 
 ## DIFFERENCES FROM BUBBLEWRAP
@@ -393,11 +399,11 @@ This list is not exhaustive.
     programs cannot do.  `bwrap` allows more than one user/group mapping if it 
     has elevated privileges.
 
-  * Agent-box automatically creates the files `/etc/passwd`, `/etc/group` and
-    `/etc/machine-id`, unless requested not to.  These files are not strictly
-    required for a working system, but make the sandbox behave more nicely.
-    The files generally do not cause any harm; if agent-box does not create
-    them, you are likely to have to yourself anyway.
+  * Agent-box can generate the files `/etc/passwd`, `/etc/group`, `/etc/hosts` and
+    `/etc/machine-id` to suit the sandbox, with the `generate` operation in a
+    manifest.  These files are not strictly required for a working system, but
+    make the sandbox behave more nicely.  With `bwrap`, you would have to create
+    them yourself.
 
   * Agent-box does not attach to namespaces created elsewhere, while `bwrap`
     can.  Not having this feature eliminates a lot of complexity from agent-box's
