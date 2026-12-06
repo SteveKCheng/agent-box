@@ -44,7 +44,7 @@ in a manifest file.
 
 See [MANIFESTS] below for details on each operation available.
 
-The following options suppress certain configuration files that would otherwise be automatically
+The following options suppress certain files or directories that would otherwise be automatically
 generated inside the sandbox:
 
   * `--no-user-db`:
@@ -53,10 +53,12 @@ generated inside the sandbox:
     Do not generate the file `/etc/hosts`.
   * `--no-machine-id`:
     Do not generate the file `/etc/machine-id`.
+  * `--no-tmp`:
+    Do not generate a temporary directory for `TMPDIR` (defaulting to `/tmp` if `TMPDIR` is unset).
 
-If any one of the above-mentioned files is already present after processing the manifests and
+If any one of the above-mentioned files or directories is already present after processing the manifests and
 filesystem/mount operations from the command-line, agent-box will not overwrite it.  So the above
-3 options are only required if you do not want the files to be present at all.
+3 options are only required if you do not want the files/directories to be present at all.
 
 ### Setting up the environment for the program
 
@@ -313,7 +315,7 @@ The following environment variables, if set or passed through, have special mean
 
   * `TMPDIR`:
     Sets the global temporary directory.  Agent-box creates a temporary directory at
-    this location, or `/tmp` if unspecified, as a `tmpfs` mount.
+    this location, or `/tmp` if unspecified, as a `tmpfs` mount.  The option `--no-tmp` suppresses this behavior.
 
 If `HOME`, `LOGNAME` or `SHELL` is not set for the sandbox, agent-box takes the
 value from the host's user database, and failing that, from its own environment.
