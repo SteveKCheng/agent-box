@@ -62,7 +62,9 @@ type
       fileMode*: UnixPerm
     of opGenerate:
       schema*: GenerationSchema
-      sourceLine*: int  ## line in the manifest, for error messages; 0 if unknown
+      ## For error messages: the line in the manifest, or the position of
+      ## the argument on the command line; 0 if unknown
+      sourceLine*: int
     of opProc, opDevpts, opMqueue:
       discard
 

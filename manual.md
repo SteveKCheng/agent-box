@@ -41,14 +41,17 @@ in a manifest file.
     Create a directory in the sandbox.
   * `--symlink` TARGET`:`DEST:
     Create a symbolic link in the sandbox.
+  * `--generate` FILE:
+    Generate one of the files `/etc/passwd`, `/etc/group`, `/etc/hosts` or
+    `/etc/machine-id` in the sandbox.
 
 See [MANIFESTS] below for details on each operation available.
 
   * `--no-tmp`:
     Do not generate a temporary directory for `TMPDIR` (defaulting to `/tmp` if `TMPDIR` is unset).
 
-Files such as `/etc/passwd` are not generated unless a manifest asks for them, with
-the `generate` operation; see [MANIFESTS].
+Files such as `/etc/passwd` are not generated unless a manifest or `--generate`
+asks for them; see the `generate` operation in [MANIFESTS].
 
 ### Setting up the environment for the program
 
@@ -182,7 +185,7 @@ an operation, listed with what arguments they take in the other fields:
         loopback addresses
       * `/etc/machine-id`: a new, random machine ID
 
-    Each file may be generated only once, across all manifests.  The file must not
+    Each file may be generated only once, across all manifests and the command line.  The file must not
     already exist when the operation is applied (e.g. from a bind-mount of the host's
     `/etc`); agent-box does not overwrite it.
 

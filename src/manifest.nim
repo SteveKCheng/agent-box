@@ -351,6 +351,7 @@ proc tryParseCommandLineMountOp*(cmd: string,
   of "--tmpfs": opField = $FlagName.tmpfs; maxArity = 1
   of "--dir": opField = $FlagName.dir; maxArity = 1
   of "--symlink": opField = $FlagName.symlink; maxArity = 2
+  of "--generate": opField = $FlagName.generate; maxArity = 1
   else: fail("unrecognized option for mount/filesystem operation")
 
   var fields = arg.split(':')

@@ -243,6 +243,8 @@ Usage: agent-box [OPTIONS] [--] [program args...]
       --tmpfs DEST[:OPT]     Mount a new tmpfs
       --dir DEST[:OPT]       Create a directory
       --symlink TARGET:DEST[:OPT] Create a symbolic link
+      --generate FILE        Generate FILE for the sandbox: /etc/passwd,
+                             /etc/group, /etc/hosts or /etc/machine-id
       --no-tmp               Do not create any /tmp directory in the sandbox
       --chdir PATH           Change to the directory PATH before starting program
   -h, --host-name NAME       Set the host name in the sandbox.
@@ -363,12 +365,15 @@ proc parseCommandLine(progName: string, args: seq[string]): Options =
       if not hasConsumedValue and result.finalDir == "":
         reportError("argument to --chdir may not be empty", arg)
 
-    of "--ro", "--rw", "--dev", "--ro-bind", "--rw-bind", "--dev-bind", "--tmpfs", "--dir", "--symlink":
+    of "--ro", "--rw", "--dev", "--ro-bind", "--rw-bind", "--dev-bind", "--tmpfs", "--dir", "--symlink",
+       "--generate":
       let v = value()
       if not hasConsumedValue: break
       var op: Op
       proc onError(_: int, _: int, msg: string) = reportError(msg, v)
       if tryParseCommandLineMountOp(arg, v, op, onError):
+        # Position of the argument, as reportCommandLineError numbers them
+        if op.kind == opGenerate: op.sourceLine = i
         result.ops.add(op)
 
     of "-h", "--host-name": result.hostName = value()
@@ -542,9 +547,19 @@ proc buildConfig(progName: string, o: Options): Config =
                               userId: c.targetUid,
                               tmpDir: "/" & userInfo.tmpDir.strip(chars={'/'}))
 
-  # Which files the manifests asked to generate, and where, to reject duplicates
+  # Which files the manifests and command line asked to generate, and where,
+  # to reject duplicates
   var generated: array[low(GenerationSchema)..high(GenerationSchema), bool]
   var generatedAt: array[low(GenerationSchema)..high(GenerationSchema), string]
+
+  proc checkGenerate(op: Op, location: string): string =
+    ## Record that `op` (opGenerate), at `location`, asks to generate its file.
+    ## Returns an error message if the file was asked for already, else "".
+    if generated[op.schema]:
+      return "generate " & $op.schema & " specified more than once; first at " &
+             generatedAt[op.schema]
+    generated[op.schema] = true
+    generatedAt[op.schema] = location
 
   for inputFileId in low(o.manifests)..high(o.manifests):
     let manifestPath = o.manifests[inputFileId]
@@ -556,21 +571,27 @@ proc buildConfig(progName: string, o: Options): Config =
     let items = parseManifest(manifestPath, paramSubst, onError)
     for op in items:
       if op.kind == opGenerate:
-        if generated[op.schema]:
-          onError(op.sourceLine, 0, "generate " & $op.schema &
-                  " specified more than once; first at " & generatedAt[op.schema])
+        let msg = checkGenerate(op, manifestPath & "(" & $op.sourceLine & ")")
+        if msg != "":
+          onError(op.sourceLine, 0, msg)
           continue
-        generated[op.schema] = true
-        generatedAt[op.schema] = manifestPath & "(" & $op.sourceLine & ")"
       c.ops.add(op)
-  
+
+  for op in o.ops:
+    if op.kind == opGenerate:
+      let msg = checkGenerate(op, "<cmd-line>(" & $op.sourceLine & ")")
+      if msg != "":
+        inc errorCount
+        reportCommandLineError(progName, op.sourceLine - 1, msg, "")
+        continue
+    c.ops.add(op)
+
   if errorCount > 0:
     raiseProgramError(ExitCode.manifestError, "stopping after above errors in inputs")
 
-  c.ops.add(o.ops)
-
   # Resolve the pseudo-operation `generate` into the files' contents, in place,
-  # so that the files are created in the order that the manifests put them.
+  # so that the files are created in the order that the manifests (and then the
+  # command line) put them.
   # This happens here, before anything is set up, so that problems (e.g. a user
   # name that /etc/passwd cannot represent) are reported up front.
   for op in c.ops.mitems:

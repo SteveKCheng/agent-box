@@ -61,6 +61,17 @@ out=$(box -m generate.paths --chdir / -- /bin/true 2>&1) && rc=0 || rc=$?
 check "exit status" 2 "$rc"
 check_match "message" "generate /etc/passwd specified more than once; first at generate.paths\\(1\\)" "$out"
 
+echo "=== --generate on the command line"
+out=$(../agent-box -m base.paths --generate /etc/hosts --chdir / -- /bin/sh -c \
+        'for f in /etc/passwd /etc/group /etc/hosts /etc/machine-id; do [ -e $f ] && echo $f; done' 2>&1)
+check "only /etc/hosts" "/etc/hosts" "$out"
+out=$(box --generate /etc/hosts --chdir / -- /bin/true 2>&1) && rc=0 || rc=$?
+check "duplicate of a manifest's: exit status" 2 "$rc"
+check_match "duplicate of a manifest's: message" \
+  "generate /etc/hosts specified more than once; first at generate.paths\\(3\\)" "$out"
+out=$(../agent-box -m base.paths --generate /etc/shadow --chdir / -- /bin/true 2>&1) && rc=0 || rc=$?
+check "unsupported file: exit status" 1 "$rc"
+
 echo "=== unsupported files are rejected"
 printf 'generate /etc/shadow\n' > scratch/gen-bad.paths
 out=$(box -m scratch/gen-bad.paths --chdir / -- /bin/true 2>&1) && rc=0 || rc=$?
