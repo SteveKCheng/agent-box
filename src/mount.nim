@@ -71,7 +71,6 @@ type
 const
   UnixPermDefaultDir* = UnixPerm(0o755'u16)  ## Standard permissions for a non-temporary directory
   UnixPermDefaultFile* = UnixPerm(0o644'u16) ## Standard permissions for a file
-  UnixPermTempDir* = UnixPerm(0o1777'u16)    ## Standard permissions for a temporary directory
 
 func `$`*(perm: UnixPerm): string = perm.uint16.int.toOct(4)
 

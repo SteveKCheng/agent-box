@@ -23,3 +23,6 @@ ro,symlink,try /lib64
 
 # Use the ./workspace directory for tests
 rw ./workspace %h
+
+tmpfs,size=1M %T
+

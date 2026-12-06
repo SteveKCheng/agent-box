@@ -245,7 +245,6 @@ Usage: agent-box [OPTIONS] [--] [program args...]
       --symlink TARGET:DEST[:OPT] Create a symbolic link
       --generate FILE        Generate FILE for the sandbox: /etc/passwd,
                              /etc/group, /etc/hosts or /etc/machine-id
-      --no-tmp               Do not create any /tmp directory in the sandbox
       --chdir PATH           Change to the directory PATH before starting program
   -h, --host-name NAME       Set the host name in the sandbox.
   -N, --share-net            Share the network with the host, or outer sandbox.
@@ -270,7 +269,7 @@ the init itself.
 type Options = object
   hostName: string
   root, shareNet, dryRun, noInit, noPidNs: bool
-  noTermEnv, noTmp: bool
+  noTermEnv: bool
   envFiles, manifests: seq[string]
   envSettings: seq[EnvSetting]
   finalDir: string
@@ -356,7 +355,6 @@ proc parseCommandLine(progName: string, args: seq[string]): Options =
       else: reportError("invalid environment variable name", v)
 
     of "--no-term-env": result.noTermEnv = true
-    of "--no-tmp": result.noTmp = true
 
     of "-m", "--manifest": result.manifests.add value()
 
@@ -534,9 +532,6 @@ proc buildConfig(progName: string, o: Options): Config =
     for envName in ["TERM", "COLORTERM" ]:
       if existsEnv(envName): c.env.add (envName, getEnv(envName))
 
-  # Implicitly add TMPDIR if user did not specify one
-  if not o.noTmp:
-    c.ops.add Op(kind: opTmpfs, dest: userInfo.tmpDir, tmpFsPerm: UnixPermTempDir, size: -1)
 
   # The user may mount over what agent-box has mounted so far, without `override`
   for op in c.ops.mitems: op.implicit = true

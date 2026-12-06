@@ -47,9 +47,6 @@ in a manifest file.
 
 See [MANIFESTS] below for details on each operation available.
 
-  * `--no-tmp`:
-    Do not generate a temporary directory for `TMPDIR` (defaulting to `/tmp` if `TMPDIR` is unset).
-
 ### Setting up the environment for the program
 
   * `-e`, `--env` NAME[`=`VALUE]:
@@ -294,7 +291,7 @@ The following parameters are available:
 ## ENVIRONMENT
 
 Agent-box does not pass environment variables to the sandbox unless explicitly requested,
-with the exceptions listed below.
+with some exceptions below.
 
 The following environment variables, if set or passed through, have special meanings:
 
@@ -306,7 +303,7 @@ The following environment variables, if set or passed through, have special mean
     has not been specified, and the path of the current working directory of the host
     does not exist in the sandbox.
 
-    `HOME` must always be specified as an absolute path.
+    The value of `HOME` must be an absolute path.
 
   * `LOGNAME`:
     The Unix name of the sandbox user.  This name will appear in the user database,
@@ -325,8 +322,16 @@ The following environment variables, if set or passed through, have special mean
     To suppress this behavior, set the `--no-term-env` option.
 
   * `TMPDIR`:
-    Sets the global temporary directory.  Agent-box creates a temporary directory at
-    this location, or `/tmp` if unspecified, as a `tmpfs` mount.  The option `--no-tmp` suppresses this behavior.
+    The global temporary directory, used by many programs.  Any set value is reflected
+    in the `%T` parameter in manifests, but agent-box does not create the target directory
+    automatically; you must do so yourself in a manifest, with an entry like
+    `tmpfs,size=1M %T`.
+
+    Alternatively, if you want the contents of the temporary directory to persist between 
+    restarts of the sandbox, you could also bind-mount (for read-write) `%T` as a 
+    directory from the host.
+
+    The value of `TMPDIR` must be an absolute path.
 
 If `HOME`, `LOGNAME` or `SHELL` is not set for the sandbox, agent-box takes the
 value from the host's user database, and failing that, from its own environment.

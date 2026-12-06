@@ -6,6 +6,8 @@ tmpfs /t/tmp
 tmpfs,override /t/tmp
 # override where nothing is mounted yet is accepted
 ro,override ../scratch/tree /t/fresh
-# The tmpfs for TMPDIR is agent-box's own, not from a manifest: mounting
-# over it needs no override
-tmpfs %T
+
+# Older versions of agent-box used to create %T (/tmp) on its own,
+# and implicitly created temp. directories needed no "override".
+# But now %T is created in base.paths so this entry does need "override".
+tmpfs,override %T
