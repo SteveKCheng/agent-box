@@ -10,6 +10,7 @@ set -u
 cd "$(dirname -- "$0")"
 
 all_cases=(
+  "test-cmdline.sh"
   "test-manifest.sh"
   "test-user-db.sh"
   "test-escape.sh"

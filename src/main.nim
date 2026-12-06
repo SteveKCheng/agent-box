@@ -296,14 +296,14 @@ proc parseCommandLine(progName: string, args: seq[string]): Options =
     # Explicit separator between agent_box's options and the command
     if arg == "--":
       result.command = args[i .. ^1]
-      return
+      break
 
     # First non-option starts the command; 
     # subsequent arguments, even if they start with '-', are not considered as 
     # options to agent-box but to the target command
     if not arg.startsWith('-') or arg == "-":
       result.command = args[i - 1 .. ^1]
-      return
+      break
 
     # Separate name and value in "--name=value" form of option
     var inlineValue = ""
